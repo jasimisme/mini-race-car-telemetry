@@ -1,0 +1,186 @@
+#include "tasks/monitoring_task.h"
+
+#include <Arduino.h>
+#include <stdio.h>
+#include <time.h>
+
+#include "config/system_config.h"
+
+namespace {
+    // Unix timestamp threshold (2023-11-14) to verify NTP wall-clock sync
+    constexpr time_t VALID_EPOCH_THRESHOLD     = 1700000000;
+    constexpr uint32_t LCD_REINIT_INTERVAL_MS  = 15000;
+
+    void updateLcdDisplay(Lcd1602Driver* lcd,
+                          const Telemetry::ProcessedTelemetry& telemetry,
+                          const Telemetry::SystemHealthStatus* health,
+                          uint8_t page) {
+        if (lcd == nullptr || !lcd->isReady()) {
+            return;
+        }
+
+        char line0[17];
+        char line1[17];
+
+        if (page == 0) {
+            if (telemetry.power_valid) {
+                snprintf(line0, sizeof(line0), "V:%5.2fV I:%4.2fA",
+                         telemetry.voltage_v, telemetry.current_a);
+                if (telemetry.energy_wh < 10.0) {
+                    snprintf(line1, sizeof(line1), "P:%4.1fW E:%4.2fWh",
+                             telemetry.power_w, telemetry.energy_wh);
+                } else {
+                    snprintf(line1, sizeof(line1), "P:%4.1fW E:%4.1fWh",
+                             telemetry.power_w, telemetry.energy_wh);
+                }
+            } else {
+                snprintf(line0, sizeof(line0), "V: ERR   I: ERR ");
+                snprintf(line1, sizeof(line1), "INA219 SENSOR?  ");
+            }
+        } else {
+            char t_str[8];
+            char l_str[8];
+            if (telemetry.temp_valid) {
+                snprintf(t_str, sizeof(t_str), "%5.1fC", telemetry.temperature_c);
+            } else {
+                snprintf(t_str, sizeof(t_str), " ERR  ");
+            }
+            if (telemetry.light_valid) {
+                snprintf(l_str, sizeof(l_str), "%5.0f", telemetry.light_lux);
+            } else {
+                snprintf(l_str, sizeof(l_str), " ERR ");
+            }
+            snprintf(line0, sizeof(line0), "T:%s L:%s", t_str, l_str);
+
+            const bool wf = (health != nullptr) && health->wifi_connected.load();
+            const bool mq = (health != nullptr) && health->mqtt_connected.load();
+            const bool sd = (health != nullptr) && health->sd_available.load();
+            snprintf(line1, sizeof(line1), "WF:%s MQ:%s SD:%s",
+                     wf ? "1" : "0",
+                     mq ? "1" : "0",
+                     sd ? "1" : "0");
+        }
+
+        lcd->writeLines(line0, line1);
+    }
+
+    void logDiagnostics(const MonitoringTaskContext* ctx) {
+        const UBaseType_t hwm_sensor = (ctx->task_handles && ctx->task_handles->sensor_task)
+                                           ? uxTaskGetStackHighWaterMark(ctx->task_handles->sensor_task)
+                                           : 0;
+        const UBaseType_t hwm_mon    = uxTaskGetStackHighWaterMark(nullptr);
+        const UBaseType_t hwm_sd     = (ctx->task_handles && ctx->task_handles->storage_task)
+                                           ? uxTaskGetStackHighWaterMark(ctx->task_handles->storage_task)
+                                           : 0;
+        const UBaseType_t hwm_comm   = (ctx->task_handles && ctx->task_handles->comm_task)
+                                           ? uxTaskGetStackHighWaterMark(ctx->task_handles->comm_task)
+                                           : 0;
+
+        const bool wf  = (ctx->health != nullptr) && ctx->health->wifi_connected.load();
+        const bool mq  = (ctx->health != nullptr) && ctx->health->mqtt_connected.load();
+        const bool sd  = (ctx->health != nullptr) && ctx->health->sd_available.load();
+        const bool ntp = (ctx->health != nullptr) && ctx->health->ntp_synced.load();
+
+        Serial.printf(
+            "[Diag] Heap=%luB | StackMin(B) S=%u M=%u SD=%u C=%u | Err(P/L/T)=%lu/%lu/%lu | WF=%d MQ=%d SD=%d NTP=%d\n",
+            static_cast<unsigned long>(ESP.getFreeHeap()),
+            static_cast<unsigned int>(hwm_sensor),
+            static_cast<unsigned int>(hwm_mon),
+            static_cast<unsigned int>(hwm_sd),
+            static_cast<unsigned int>(hwm_comm),
+            static_cast<unsigned long>(ctx->power_service->consecutiveErrors()),
+            static_cast<unsigned long>(ctx->light_service->consecutiveErrors()),
+            static_cast<unsigned long>(ctx->temp_service->consecutiveErrors()),
+            wf ? 1 : 0,
+            mq ? 1 : 0,
+            sd ? 1 : 0,
+            ntp ? 1 : 0);
+    }
+} // namespace
+
+void monitoringTaskFunction(void* pvParameters) {
+    auto* ctx = static_cast<MonitoringTaskContext*>(pvParameters);
+    if (ctx == nullptr || ctx->raw_sample_queue == nullptr ||
+        ctx->power_service == nullptr || ctx->light_service == nullptr ||
+        ctx->temp_service == nullptr) {
+        Serial.println("[MonitoringTask] Invalid context, deleting task");
+        vTaskDelete(nullptr);
+        return;
+    }
+
+    Telemetry::RawSensorSample raw{};
+    uint32_t last_sd_push_ms   = 0;
+    uint32_t last_comm_push_ms = 0;
+    uint32_t last_lcd_flip_ms  = millis();
+    uint32_t last_lcd_retry_ms = millis();
+    uint32_t last_diag_ms      = millis();
+    uint8_t  lcd_page          = 0;
+
+    for (;;) {
+        if (xQueueReceive(ctx->raw_sample_queue, &raw, portMAX_DELAY) != pdTRUE) {
+            continue;
+        }
+
+        const auto pwr = ctx->power_service->update(
+            raw.voltage_v, raw.current_a, raw.power_valid, raw.monotonic_us);
+        const auto lgt = ctx->light_service->update(raw.light_lux, raw.light_valid);
+        const auto tmp = ctx->temp_service->update(
+            raw.temperature_c, raw.max31856_fault, raw.temp_valid);
+
+        time_t now_epoch = 0;
+        time(&now_epoch);
+        const bool synced = (now_epoch >= VALID_EPOCH_THRESHOLD);
+        if (ctx->health != nullptr) {
+            ctx->health->ntp_synced.store(synced);
+        }
+
+        Telemetry::ProcessedTelemetry processed{};
+        processed.monotonic_us  = raw.monotonic_us;
+        processed.epoch_sec     = synced ? now_epoch : 0;
+        processed.time_synced   = synced;
+        processed.voltage_v     = pwr.voltage_v;
+        processed.current_a     = pwr.current_a;
+        processed.power_w       = pwr.power_w;
+        processed.energy_wh     = pwr.energy_wh;
+        processed.power_valid   = pwr.valid;
+        processed.light_lux     = lgt.light_lux;
+        processed.light_valid   = lgt.valid;
+        processed.temperature_c = tmp.temperature_c;
+        processed.temp_valid    = tmp.valid;
+
+        const uint32_t now_ms = millis();
+
+        if (ctx->storage_queue != nullptr &&
+            (now_ms - last_sd_push_ms >= SystemConfig::SD_LOG_INTERVAL_MS)) {
+            last_sd_push_ms = now_ms;
+            if (xQueueSend(ctx->storage_queue, &processed, 0) != pdTRUE) {
+                Serial.println("[MonitoringTask] Warning: storage_queue full");
+            }
+        }
+
+        if (ctx->comm_queue != nullptr &&
+            (now_ms - last_comm_push_ms >= SystemConfig::MQTT_PUBLISH_INTERVAL_MS)) {
+            last_comm_push_ms = now_ms;
+            if (xQueueSend(ctx->comm_queue, &processed, 0) != pdTRUE) {
+                Serial.println("[MonitoringTask] Warning: comm_queue full");
+            }
+        }
+
+        if (ctx->lcd != nullptr) {
+            if (!ctx->lcd->isReady() && (now_ms - last_lcd_retry_ms >= LCD_REINIT_INTERVAL_MS)) {
+                last_lcd_retry_ms = now_ms;
+                ctx->lcd->begin();
+            }
+            if (now_ms - last_lcd_flip_ms >= SystemConfig::LCD_PAGE_INTERVAL_MS) {
+                last_lcd_flip_ms = now_ms;
+                lcd_page = (lcd_page + 1) % 2;
+            }
+            updateLcdDisplay(ctx->lcd, processed, ctx->health, lcd_page);
+        }
+
+        if (now_ms - last_diag_ms >= SystemConfig::DIAGNOSTIC_LOG_INTERVAL_MS) {
+            last_diag_ms = now_ms;
+            logDiagnostics(ctx);
+        }
+    }
+}

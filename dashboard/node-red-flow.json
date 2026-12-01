@@ -1,0 +1,579 @@
+[
+    {
+        "id": "tab_solar_flow",
+        "type": "tab",
+        "label": "Smart Solar Monitor",
+        "disabled": false,
+        "info": "MQTT subscriber flow for ESP32-S3 Smart Solar Panel Monitoring System"
+    },
+    {
+        "id": "ui_base_solar",
+        "type": "ui_base",
+        "theme": {
+            "name": "theme-dark",
+            "lightTheme": {
+                "default": "#0094CE",
+                "baseColor": "#0094CE",
+                "baseFont": "-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif",
+                "edited": false
+            },
+            "darkTheme": {
+                "default": "#097479",
+                "baseColor": "#00A896",
+                "baseFont": "-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif",
+                "edited": true
+            }
+        },
+        "site": {
+            "name": "Smart Solar Panel Monitoring",
+            "hideToolbar": "false",
+            "allowSwipe": "false",
+            "lockMenu": "false",
+            "allowTempTheme": "true",
+            "dateFormat": "DD/MM/YYYY",
+            "sizes": {
+                "sx": 48,
+                "sy": 48,
+                "gx": 6,
+                "gy": 6,
+                "cx": 6,
+                "cy": 6,
+                "px": 0,
+                "py": 0
+            }
+        }
+    },
+    {
+        "id": "ui_tab_solar",
+        "type": "ui_tab",
+        "name": "Solar Monitoring",
+        "icon": "wb_sunny",
+        "order": 1,
+        "disabled": false,
+        "hidden": false
+    },
+    {
+        "id": "ui_grp_status",
+        "type": "ui_group",
+        "name": "System Status",
+        "tab": "ui_tab_solar",
+        "order": 1,
+        "disp": true,
+        "width": "12",
+        "collapse": false
+    },
+    {
+        "id": "ui_grp_electrical",
+        "type": "ui_group",
+        "name": "Electrical Parameters (INA219)",
+        "tab": "ui_tab_solar",
+        "order": 2,
+        "disp": true,
+        "width": "6",
+        "collapse": false
+    },
+    {
+        "id": "ui_grp_environment",
+        "type": "ui_group",
+        "name": "Environmental Parameters",
+        "tab": "ui_tab_solar",
+        "order": 3,
+        "disp": true,
+        "width": "6",
+        "collapse": false
+    },
+    {
+        "id": "ui_grp_charts",
+        "type": "ui_group",
+        "name": "Historical Measurements",
+        "tab": "ui_tab_solar",
+        "order": 4,
+        "disp": true,
+        "width": "12",
+        "collapse": false
+    },
+    {
+        "id": "tls_hivemq_cfg",
+        "type": "tls-config",
+        "name": "HiveMQ Cloud TLS",
+        "cert": "",
+        "key": "",
+        "ca": "",
+        "certname": "",
+        "keyname": "",
+        "caname": "",
+        "servername": "",
+        "verifyservercert": true,
+        "alpnprotocol": ""
+    },
+    {
+        "id": "mqtt_hivemq_broker",
+        "type": "mqtt-broker",
+        "name": "HiveMQ Cloud Broker",
+        "broker": "YOUR_CLUSTER.s1.eu.hivemq.cloud",
+        "port": "8883",
+        "tls": "tls_hivemq_cfg",
+        "clientid": "nodered-solar-dashboard",
+        "autoConnect": true,
+        "usetls": true,
+        "protocolVersion": "4",
+        "keepalive": "60",
+        "cleansession": true,
+        "autoUnsubscribe": true,
+        "birthTopic": "",
+        "birthQos": "0",
+        "birthPayload": "",
+        "closeTopic": "",
+        "closeQos": "0",
+        "closePayload": "",
+        "willTopic": "",
+        "willQos": "0",
+        "willPayload": ""
+    },
+    {
+        "id": "mqtt_in_data",
+        "type": "mqtt in",
+        "z": "tab_solar_flow",
+        "name": "Telemetry Data",
+        "topic": "solar-panel/monitoring/data",
+        "qos": "0",
+        "datatype": "auto-detect",
+        "broker": "mqtt_hivemq_broker",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 140,
+        "y": 180,
+        "wires": [
+            [
+                "fn_parse_telemetry"
+            ]
+        ]
+    },
+    {
+        "id": "mqtt_in_status",
+        "type": "mqtt in",
+        "z": "tab_solar_flow",
+        "name": "ESP32 Connectivity Status",
+        "topic": "solar-panel/monitoring/status",
+        "qos": "1",
+        "datatype": "utf8",
+        "broker": "mqtt_hivemq_broker",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 170,
+        "y": 380,
+        "wires": [
+            [
+                "fn_format_status"
+            ]
+        ]
+    },
+    {
+        "id": "fn_parse_telemetry",
+        "type": "function",
+        "z": "tab_solar_flow",
+        "name": "Split Solar Metrics",
+        "func": "let data = msg.payload;\nif (typeof data === 'string') {\n    try {\n        data = JSON.parse(data);\n    } catch (e) {\n        node.warn('Invalid JSON payload');\n        return null;\n    }\n}\nif (!data || typeof data !== 'object') {\n    return null;\n}\n\nconst validNum = (v) => (typeof v === 'number' && Number.isFinite(v));\n\nconst msgV = validNum(data.voltage) ? { topic: 'Voltage (V)', payload: Number(data.voltage.toFixed(2)) } : null;\nconst msgI = validNum(data.current) ? { topic: 'Current (A)', payload: Number(data.current.toFixed(3)) } : null;\nconst msgP = validNum(data.power)   ? { topic: 'Power (W)', payload: Number(data.power.toFixed(2)) } : null;\nconst msgE = validNum(data.energy)  ? { topic: 'Energy (Wh)', payload: Number(data.energy.toFixed(4)) } : null;\nconst msgT = validNum(data.temperature) ? { topic: 'Panel Temp (C)', payload: Number(data.temperature.toFixed(1)) } : null;\nconst msgL = validNum(data.light_intensity) ? { topic: 'Light (lux)', payload: Number(data.light_intensity.toFixed(0)) } : null;\n\nconst nowStr = new Date().toLocaleTimeString('en-GB', { hour12: false });\nconst msgUpdated = { payload: nowStr };\n\nreturn [msgV, msgI, msgP, msgE, msgT, msgL, msgUpdated];",
+        "outputs": 7,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 380,
+        "y": 180,
+        "wires": [
+            [
+                "ui_gauge_voltage",
+                "ui_chart_power"
+            ],
+            [
+                "ui_gauge_current",
+                "ui_chart_power"
+            ],
+            [
+                "ui_gauge_power",
+                "ui_chart_power"
+            ],
+            [
+                "ui_text_energy",
+                "ui_chart_energy"
+            ],
+            [
+                "ui_gauge_temp",
+                "ui_chart_temp"
+            ],
+            [
+                "ui_gauge_light",
+                "ui_chart_light"
+            ],
+            [
+                "ui_text_last_update"
+            ]
+        ]
+    },
+    {
+        "id": "fn_format_status",
+        "type": "function",
+        "z": "tab_solar_flow",
+        "name": "Format LWT Status",
+        "func": "const raw = String(msg.payload || '').trim().toLowerCase();\nconst online = (raw === 'online');\nmsg.payload = online ? 'ONLINE' : 'OFFLINE';\nmsg.color = online ? '#2ECC71' : '#E74C3C';\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 400,
+        "y": 380,
+        "wires": [
+            [
+                "ui_text_esp32_status"
+            ]
+        ]
+    },
+    {
+        "id": "ui_text_esp32_status",
+        "type": "ui_text",
+        "z": "tab_solar_flow",
+        "group": "ui_grp_status",
+        "order": 1,
+        "width": "6",
+        "height": "1",
+        "name": "ESP32 Status",
+        "label": "ESP32 Connectivity",
+        "format": "<font color=\"{{msg.color}}\"><b>{{msg.payload}}</b></font>",
+        "layout": "row-spread",
+        "className": "",
+        "style": false,
+        "x": 660,
+        "y": 360,
+        "wires": []
+    },
+    {
+        "id": "ui_text_last_update",
+        "type": "ui_text",
+        "z": "tab_solar_flow",
+        "group": "ui_grp_status",
+        "order": 2,
+        "width": "6",
+        "height": "1",
+        "name": "Last Update",
+        "label": "Last Telemetry",
+        "format": "{{msg.payload}}",
+        "layout": "row-spread",
+        "className": "",
+        "style": false,
+        "x": 650,
+        "y": 300,
+        "wires": []
+    },
+    {
+        "id": "ui_gauge_voltage",
+        "type": "ui_gauge",
+        "z": "tab_solar_flow",
+        "name": "Voltage Gauge",
+        "group": "ui_grp_electrical",
+        "order": 1,
+        "width": "3",
+        "height": "3",
+        "gtype": "gage",
+        "title": "Panel Voltage",
+        "label": "V",
+        "format": "{{value}}",
+        "min": 0,
+        "max": "26",
+        "colors": [
+            "#e74c3c",
+            "#f1c40f",
+            "#2ecc71"
+        ],
+        "seg1": "10",
+        "seg2": "17",
+        "diff": false,
+        "className": "",
+        "x": 660,
+        "y": 60,
+        "wires": []
+    },
+    {
+        "id": "ui_gauge_current",
+        "type": "ui_gauge",
+        "z": "tab_solar_flow",
+        "name": "Current Gauge",
+        "group": "ui_grp_electrical",
+        "order": 2,
+        "width": "3",
+        "height": "3",
+        "gtype": "gage",
+        "title": "Panel Current",
+        "label": "A",
+        "format": "{{value}}",
+        "min": 0,
+        "max": "1",
+        "colors": [
+            "#3498db",
+            "#2ecc71",
+            "#e67e22"
+        ],
+        "seg1": "0.3",
+        "seg2": "0.7",
+        "diff": false,
+        "className": "",
+        "x": 660,
+        "y": 100,
+        "wires": []
+    },
+    {
+        "id": "ui_gauge_power",
+        "type": "ui_gauge",
+        "z": "tab_solar_flow",
+        "name": "Power Gauge",
+        "group": "ui_grp_electrical",
+        "order": 3,
+        "width": "3",
+        "height": "3",
+        "gtype": "gage",
+        "title": "Electrical Power",
+        "label": "W",
+        "format": "{{value}}",
+        "min": 0,
+        "max": "15",
+        "colors": [
+            "#3498db",
+            "#2ecc71",
+            "#f39c12"
+        ],
+        "seg1": "5",
+        "seg2": "10",
+        "diff": false,
+        "className": "",
+        "x": 660,
+        "y": 140,
+        "wires": []
+    },
+    {
+        "id": "ui_text_energy",
+        "type": "ui_text",
+        "z": "tab_solar_flow",
+        "group": "ui_grp_electrical",
+        "order": 4,
+        "width": "3",
+        "height": "3",
+        "name": "Accumulated Energy",
+        "label": "Accumulated Energy",
+        "format": "<h2>{{msg.payload}} Wh</h2>",
+        "layout": "col-center",
+        "className": "",
+        "style": false,
+        "x": 680,
+        "y": 180,
+        "wires": []
+    },
+    {
+        "id": "ui_gauge_temp",
+        "type": "ui_gauge",
+        "z": "tab_solar_flow",
+        "name": "Temperature Gauge",
+        "group": "ui_grp_environment",
+        "order": 1,
+        "width": "3",
+        "height": "3",
+        "gtype": "gage",
+        "title": "Panel Surface Temp",
+        "label": "°C",
+        "format": "{{value}}",
+        "min": 0,
+        "max": "100",
+        "colors": [
+            "#3498db",
+            "#2ecc71",
+            "#e74c3c"
+        ],
+        "seg1": "40",
+        "seg2": "65",
+        "diff": false,
+        "className": "",
+        "x": 670,
+        "y": 220,
+        "wires": []
+    },
+    {
+        "id": "ui_gauge_light",
+        "type": "ui_gauge",
+        "z": "tab_solar_flow",
+        "name": "Light Gauge",
+        "group": "ui_grp_environment",
+        "order": 2,
+        "width": "3",
+        "height": "3",
+        "gtype": "gage",
+        "title": "Ambient Illuminance",
+        "label": "lux",
+        "format": "{{value}}",
+        "min": 0,
+        "max": "65535",
+        "colors": [
+            "#34495e",
+            "#f1c40f",
+            "#f39c12"
+        ],
+        "seg1": "15000",
+        "seg2": "40000",
+        "diff": false,
+        "className": "",
+        "x": 650,
+        "y": 260,
+        "wires": []
+    },
+    {
+        "id": "ui_chart_power",
+        "type": "ui_chart",
+        "z": "tab_solar_flow",
+        "name": "Voltage / Current / Power History",
+        "group": "ui_grp_charts",
+        "order": 1,
+        "width": "6",
+        "height": "5",
+        "label": "Electrical History (V, A, W)",
+        "chartType": "line",
+        "legend": "true",
+        "xformat": "HH:mm:ss",
+        "interpolate": "linear",
+        "nodata": "Waiting for telemetry...",
+        "dot": false,
+        "ymin": "0",
+        "ymax": "",
+        "removeOlder": "1",
+        "removeOlderPoints": "300",
+        "removeOlderUnit": "3600",
+        "cutout": 0,
+        "useOneColor": false,
+        "useUTC": false,
+        "colors": [
+            "#1f77b4",
+            "#2ca02c",
+            "#ff7f0e"
+        ],
+        "outputs": 1,
+        "useDifferentColor": false,
+        "className": "",
+        "x": 950,
+        "y": 100,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "ui_chart_energy",
+        "type": "ui_chart",
+        "z": "tab_solar_flow",
+        "name": "Energy History",
+        "group": "ui_grp_charts",
+        "order": 2,
+        "width": "6",
+        "height": "5",
+        "label": "Accumulated Energy (Wh)",
+        "chartType": "line",
+        "legend": "false",
+        "xformat": "HH:mm:ss",
+        "interpolate": "linear",
+        "nodata": "Waiting for telemetry...",
+        "dot": false,
+        "ymin": "0",
+        "ymax": "",
+        "removeOlder": "6",
+        "removeOlderPoints": "300",
+        "removeOlderUnit": "3600",
+        "cutout": 0,
+        "useOneColor": false,
+        "useUTC": false,
+        "colors": [
+            "#9b59b6"
+        ],
+        "outputs": 1,
+        "useDifferentColor": false,
+        "className": "",
+        "x": 910,
+        "y": 160,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "ui_chart_temp",
+        "type": "ui_chart",
+        "z": "tab_solar_flow",
+        "name": "Temperature History",
+        "group": "ui_grp_charts",
+        "order": 3,
+        "width": "6",
+        "height": "4",
+        "label": "Panel Temperature (°C)",
+        "chartType": "line",
+        "legend": "false",
+        "xformat": "HH:mm:ss",
+        "interpolate": "linear",
+        "nodata": "Waiting for telemetry...",
+        "dot": false,
+        "ymin": "",
+        "ymax": "",
+        "removeOlder": "1",
+        "removeOlderPoints": "300",
+        "removeOlderUnit": "3600",
+        "cutout": 0,
+        "useOneColor": false,
+        "useUTC": false,
+        "colors": [
+            "#e74c3c"
+        ],
+        "outputs": 1,
+        "useDifferentColor": false,
+        "className": "",
+        "x": 920,
+        "y": 220,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "ui_chart_light",
+        "type": "ui_chart",
+        "z": "tab_solar_flow",
+        "name": "Light Intensity History",
+        "group": "ui_grp_charts",
+        "order": 4,
+        "width": "6",
+        "height": "4",
+        "label": "Ambient Illuminance (lux)",
+        "chartType": "line",
+        "legend": "false",
+        "xformat": "HH:mm:ss",
+        "interpolate": "linear",
+        "nodata": "Waiting for telemetry...",
+        "dot": false,
+        "ymin": "0",
+        "ymax": "",
+        "removeOlder": "1",
+        "removeOlderPoints": "300",
+        "removeOlderUnit": "3600",
+        "cutout": 0,
+        "useOneColor": false,
+        "useUTC": false,
+        "colors": [
+            "#f1c40f"
+        ],
+        "outputs": 1,
+        "useDifferentColor": false,
+        "className": "",
+        "x": 930,
+        "y": 280,
+        "wires": [
+            []
+        ]
+    }
+]

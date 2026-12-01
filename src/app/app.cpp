@@ -1,0 +1,221 @@
+#include "app/app.h"
+
+#include <Arduino.h>
+#include <SPI.h>
+#include <Wire.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
+#include <freertos/semphr.h>
+#include <freertos/task.h>
+
+#include "common/telemetry_types.h"
+#include "communication/mqtt_client.h"
+#include "communication/wifi_manager.h"
+#include "config/sensor_config.h"
+#include "config/system_config.h"
+
+#if __has_include("config/secrets.h")
+#include "config/secrets.h"
+#else
+#warning "include/config/secrets.h not found; using placeholder secrets.h.example"
+#include "config/secrets.h.example"
+#endif
+
+#include "drivers/bh1750_driver.h"
+#include "drivers/ina219_driver.h"
+#include "drivers/lcd1602_driver.h"
+#include "drivers/max31856_driver.h"
+#include "drivers/sd_card_driver.h"
+#include "services/data_logger_service.h"
+#include "services/light_monitoring_service.h"
+#include "services/power_monitoring_service.h"
+#include "services/temperature_monitoring_service.h"
+#include "tasks/communication_task.h"
+#include "tasks/monitoring_task.h"
+#include "tasks/sensor_task.h"
+#include "tasks/storage_task.h"
+
+namespace {
+    SemaphoreHandle_t g_i2c_mutex = nullptr;
+    SemaphoreHandle_t g_spi_mutex = nullptr;
+
+    QueueHandle_t g_raw_sample_queue = nullptr;
+    QueueHandle_t g_storage_queue    = nullptr;
+    QueueHandle_t g_comm_queue       = nullptr;
+
+    Ina219Driver*   g_ina219   = nullptr;
+    Bh1750Driver*   g_bh1750   = nullptr;
+    Lcd1602Driver*  g_lcd      = nullptr;
+    Max31856Driver* g_max31856 = nullptr;
+    SdCardDriver*   g_sd_card  = nullptr;
+
+    DataLoggerService*            g_data_logger   = nullptr;
+    PowerMonitoringService*       g_power_service = nullptr;
+    LightMonitoringService*       g_light_service = nullptr;
+    TemperatureMonitoringService* g_temp_service  = nullptr;
+
+    WifiManager* g_wifi_manager = nullptr;
+    MqttClient*  g_mqtt_client  = nullptr;
+
+    Telemetry::SystemHealthStatus g_health_status{};
+    TaskHandleGroup               g_task_handles{};
+
+    SensorTaskContext        g_sensor_ctx{};
+    MonitoringTaskContext    g_monitoring_ctx{};
+    StorageTaskContext       g_storage_ctx{};
+    CommunicationTaskContext g_comm_ctx{};
+} // namespace
+
+bool App::init() {
+    Serial.begin(SystemConfig::SERIAL_BAUD_RATE);
+    delay(500);
+
+    Serial.println();
+    Serial.println("=== Smart Solar Panel Monitoring System ===");
+
+    // Deassert all SPI CS pins prior to SPI bus initialization
+    pinMode(SensorConfig::SD_CS_PIN, OUTPUT);
+    digitalWrite(SensorConfig::SD_CS_PIN, HIGH);
+    pinMode(SensorConfig::MAX31856_CS_PIN, OUTPUT);
+    digitalWrite(SensorConfig::MAX31856_CS_PIN, HIGH);
+
+    Wire.begin(SensorConfig::I2C_SDA_PIN, SensorConfig::I2C_SCL_PIN, SensorConfig::I2C_FREQ_HZ);
+    SPI.begin(SensorConfig::SPI_SCK_PIN, SensorConfig::SPI_MISO_PIN, SensorConfig::SPI_MOSI_PIN, -1);
+
+    g_i2c_mutex = xSemaphoreCreateMutex();
+    g_spi_mutex = xSemaphoreCreateMutex();
+    if (g_i2c_mutex == nullptr || g_spi_mutex == nullptr) {
+        Serial.println("[App] FATAL: Failed to create bus mutexes");
+        return false;
+    }
+
+    g_raw_sample_queue = xQueueCreate(SystemConfig::RAW_SAMPLE_QUEUE_LENGTH,
+                                      sizeof(Telemetry::RawSensorSample));
+    g_storage_queue    = xQueueCreate(SystemConfig::STORAGE_QUEUE_LENGTH,
+                                      sizeof(Telemetry::ProcessedTelemetry));
+    g_comm_queue       = xQueueCreate(SystemConfig::COMM_QUEUE_LENGTH,
+                                      sizeof(Telemetry::ProcessedTelemetry));
+    if (g_raw_sample_queue == nullptr || g_storage_queue == nullptr || g_comm_queue == nullptr) {
+        Serial.println("[App] FATAL: Failed to create FreeRTOS queues");
+        return false;
+    }
+
+    g_ina219   = new Ina219Driver(Wire, SensorConfig::INA219_I2C_ADDR, g_i2c_mutex);
+    g_bh1750   = new Bh1750Driver(Wire, SensorConfig::BH1750_I2C_ADDR, g_i2c_mutex);
+    g_lcd      = new Lcd1602Driver(Wire, SensorConfig::LCD_I2C_ADDR,
+                                   SensorConfig::LCD_COLS, SensorConfig::LCD_ROWS, g_i2c_mutex);
+    g_max31856 = new Max31856Driver(SensorConfig::MAX31856_CS_PIN, SPI, g_spi_mutex);
+    g_sd_card  = new SdCardDriver(SensorConfig::SD_CS_PIN, SPI, SensorConfig::SD_SPI_FREQ_HZ, g_spi_mutex);
+
+    g_data_logger   = new DataLoggerService(*g_sd_card, SensorConfig::SD_CSV_FILE_PATH);
+    g_power_service = new PowerMonitoringService();
+    g_light_service = new LightMonitoringService();
+    g_temp_service  = new TemperatureMonitoringService();
+
+    g_wifi_manager = new WifiManager();
+    g_mqtt_client  = new MqttClient();
+
+    // Non-fatal peripheral init: system keeps operating if any single device fails
+    Serial.printf("[App] INA219 init   : %s\n", g_ina219->begin() ? "OK" : "FAILED");
+    Serial.printf("[App] BH1750 init   : %s\n", g_bh1750->begin() ? "OK" : "FAILED");
+    Serial.printf("[App] LCD1602 init  : %s\n", g_lcd->begin() ? "OK" : "FAILED");
+    Serial.printf("[App] MAX31856 init : %s\n", g_max31856->begin() ? "OK" : "FAILED");
+
+    const bool sd_ok = g_data_logger->begin();
+    g_health_status.sd_available.store(sd_ok);
+    Serial.printf("[App] MicroSD init  : %s\n", sd_ok ? "OK" : "FAILED");
+
+    g_wifi_manager->begin(Secrets::WIFI_SSID, Secrets::WIFI_PASSWORD);
+    g_mqtt_client->begin(Secrets::MQTT_BROKER_HOST,
+                         Secrets::MQTT_BROKER_PORT,
+                         Secrets::MQTT_CLIENT_ID,
+                         Secrets::MQTT_USERNAME,
+                         Secrets::MQTT_PASSWORD,
+                         Secrets::MQTT_USE_TLS,
+                         Secrets::MQTT_ROOT_CA);
+
+    if (g_lcd->isReady()) {
+        g_lcd->writeLines("Solar Monitor", "Starting RTOS...");
+    }
+
+    g_sensor_ctx.ina219           = g_ina219;
+    g_sensor_ctx.bh1750           = g_bh1750;
+    g_sensor_ctx.max31856         = g_max31856;
+    g_sensor_ctx.raw_sample_queue = g_raw_sample_queue;
+
+    g_monitoring_ctx.raw_sample_queue = g_raw_sample_queue;
+    g_monitoring_ctx.storage_queue    = g_storage_queue;
+    g_monitoring_ctx.comm_queue       = g_comm_queue;
+    g_monitoring_ctx.power_service    = g_power_service;
+    g_monitoring_ctx.light_service    = g_light_service;
+    g_monitoring_ctx.temp_service     = g_temp_service;
+    g_monitoring_ctx.lcd              = g_lcd;
+    g_monitoring_ctx.health           = &g_health_status;
+    g_monitoring_ctx.task_handles     = &g_task_handles;
+
+    g_storage_ctx.storage_queue = g_storage_queue;
+    g_storage_ctx.storage       = g_data_logger;
+    g_storage_ctx.health        = &g_health_status;
+
+    g_comm_ctx.comm_queue   = g_comm_queue;
+    g_comm_ctx.wifi_manager = g_wifi_manager;
+    g_comm_ctx.mqtt_client  = g_mqtt_client;
+    g_comm_ctx.health       = &g_health_status;
+
+    BaseType_t res = pdPASS;
+
+    res = xTaskCreatePinnedToCore(
+        sensorTaskFunction,
+        "SensorTask",
+        SystemConfig::SENSOR_TASK_STACK_BYTES,
+        &g_sensor_ctx,
+        SystemConfig::SENSOR_TASK_PRIORITY,
+        &g_task_handles.sensor_task,
+        SystemConfig::SENSOR_TASK_CORE);
+    if (res != pdPASS) {
+        Serial.println("[App] FATAL: Failed to create SensorTask");
+        return false;
+    }
+
+    res = xTaskCreatePinnedToCore(
+        monitoringTaskFunction,
+        "MonitoringTask",
+        SystemConfig::MONITORING_TASK_STACK_BYTES,
+        &g_monitoring_ctx,
+        SystemConfig::MONITORING_TASK_PRIORITY,
+        &g_task_handles.monitoring_task,
+        SystemConfig::MONITORING_TASK_CORE);
+    if (res != pdPASS) {
+        Serial.println("[App] FATAL: Failed to create MonitoringTask");
+        return false;
+    }
+
+    res = xTaskCreatePinnedToCore(
+        storageTaskFunction,
+        "StorageTask",
+        SystemConfig::STORAGE_TASK_STACK_BYTES,
+        &g_storage_ctx,
+        SystemConfig::STORAGE_TASK_PRIORITY,
+        &g_task_handles.storage_task,
+        SystemConfig::STORAGE_TASK_CORE);
+    if (res != pdPASS) {
+        Serial.println("[App] FATAL: Failed to create StorageTask");
+        return false;
+    }
+
+    res = xTaskCreatePinnedToCore(
+        communicationTaskFunction,
+        "CommTask",
+        SystemConfig::COMM_TASK_STACK_BYTES,
+        &g_comm_ctx,
+        SystemConfig::COMM_TASK_PRIORITY,
+        &g_task_handles.comm_task,
+        SystemConfig::COMM_TASK_CORE);
+    if (res != pdPASS) {
+        Serial.println("[App] FATAL: Failed to create CommTask");
+        return false;
+    }
+
+    Serial.println("[App] All FreeRTOS tasks started successfully");
+    return true;
+}
