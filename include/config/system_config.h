@@ -21,7 +21,8 @@ namespace SystemConfig {
     // -------------------------------------------------------------------------
     // FreeRTOS Task Priorities (higher number = higher priority)
     // -------------------------------------------------------------------------
-    constexpr UBaseType_t SENSOR_TASK_PRIORITY     = 3;
+    constexpr UBaseType_t I2C_SENSOR_TASK_PRIORITY = 3;
+    constexpr UBaseType_t SPI_SENSOR_TASK_PRIORITY = 2;
     constexpr UBaseType_t MONITORING_TASK_PRIORITY = 2;
     constexpr UBaseType_t STORAGE_TASK_PRIORITY    = 1;
     constexpr UBaseType_t COMM_TASK_PRIORITY       = 1;
@@ -29,21 +30,26 @@ namespace SystemConfig {
     // -------------------------------------------------------------------------
     // FreeRTOS Task Stack Sizes (in BYTES — ESP-IDF/Arduino xTaskCreate uses bytes)
     // -------------------------------------------------------------------------
-    constexpr uint32_t SENSOR_TASK_STACK_BYTES     = 4096;
+    constexpr uint32_t I2C_SENSOR_TASK_STACK_BYTES = 4096;
+    constexpr uint32_t SPI_SENSOR_TASK_STACK_BYTES = 4096;
     constexpr uint32_t MONITORING_TASK_STACK_BYTES = 4096;
     constexpr uint32_t STORAGE_TASK_STACK_BYTES    = 6144;
     constexpr uint32_t COMM_TASK_STACK_BYTES       = 10240; // Extra stack for mbedTLS (MQTT over TLS)
 
-    // Core Affinity (ESP32-S3: Core 0 handles Wi-Fi/LWIP stack, Core 1 for app/sensors)
-    constexpr BaseType_t SENSOR_TASK_CORE     = 1;
+    // Core Affinity:
+    //   Core 0: Wi-Fi/MQTT communication + SPI peripherals (MAX31856, MicroSD)
+    //   Core 1: I2C sensors (INA219, BH1750) + monitoring/LCD
+    constexpr BaseType_t I2C_SENSOR_TASK_CORE = 1;
+    constexpr BaseType_t SPI_SENSOR_TASK_CORE = 0;
     constexpr BaseType_t MONITORING_TASK_CORE = 1;
-    constexpr BaseType_t STORAGE_TASK_CORE    = 1;
+    constexpr BaseType_t STORAGE_TASK_CORE    = 0;
     constexpr BaseType_t COMM_TASK_CORE       = 0;
 
     // -------------------------------------------------------------------------
     // FreeRTOS Queue Depths & Synchronization Timeouts
     // -------------------------------------------------------------------------
-    constexpr UBaseType_t RAW_SAMPLE_QUEUE_LENGTH = 8;
+    constexpr UBaseType_t I2C_SAMPLE_QUEUE_LENGTH = 8;
+    constexpr UBaseType_t SPI_SAMPLE_QUEUE_LENGTH = 1; // Latest SPI sample mailbox (xQueueOverwrite)
     constexpr UBaseType_t STORAGE_QUEUE_LENGTH    = 16;
     constexpr UBaseType_t COMM_QUEUE_LENGTH       = 8;
     constexpr uint32_t    BUS_MUTEX_TIMEOUT_MS    = 250;

@@ -7,17 +7,24 @@
 namespace Telemetry {
 
     /**
-     * @brief Raw measurements acquired periodically by Sensor Task.
+     * @brief Raw I2C sensor measurements acquired periodically by I2cSensorTask.
      */
-    struct RawSensorSample {
+    struct I2cSensorSample {
+        int64_t monotonic_us = 0;     // Monotonic timestamp from esp_timer_get_time()
+        float   voltage_v    = 0.0f;  // INA219 bus voltage (V)
+        float   current_a    = 0.0f;  // INA219 current (A)
+        float   light_lux    = 0.0f;  // BH1750 illuminance (lux)
+        bool    power_valid  = false; // True if INA219 reading is valid
+        bool    light_valid  = false; // True if BH1750 reading is valid
+    };
+
+    /**
+     * @brief Raw SPI sensor measurement acquired periodically by SpiSensorTask.
+     */
+    struct SpiSensorSample {
         int64_t monotonic_us   = 0;     // Monotonic timestamp from esp_timer_get_time()
-        float   voltage_v      = 0.0f;  // INA219 bus voltage (V)
-        float   current_a      = 0.0f;  // INA219 current (A)
         float   temperature_c  = 0.0f;  // MAX31856 thermocouple temperature (C)
-        float   light_lux      = 0.0f;  // BH1750 illuminance (lux)
-        bool    power_valid    = false; // True if INA219 reading is valid
         bool    temp_valid     = false; // True if MAX31856 reading is valid & fault-free
-        bool    light_valid    = false; // True if BH1750 reading is valid
         uint8_t max31856_fault = 0;     // Raw MAX31856 fault register for diagnostics
     };
 

@@ -43,7 +43,7 @@ Sistem pemantauan panel surya berbasis IoT menggunakan **ESP32-S3 N16R8**, FreeR
 │   ├── communication/   # wifi_manager.cpp (STA + NTP), mqtt_client.cpp (TCP/TLS)
 │   ├── drivers/         # ina219, bh1750, max31856, lcd1602, sd_card
 │   ├── services/        # power, light, temperature, data_logger (CSV)
-│   ├── tasks/           # sensor_task, monitoring_task, storage_task, communication_task
+│   ├── tasks/           # i2c_sensor_task, spi_sensor_task, monitoring_task, storage_task, communication_task
 │   └── main.cpp
 ├── test/                # Unit test Unity untuk service pemrosesan
 ├── dashboard/           # Flow Node-RED Dashboard (terpisah dari firmware)

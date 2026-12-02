@@ -11,14 +11,16 @@
 #include "services/temperature_monitoring_service.h"
 
 struct TaskHandleGroup {
-    TaskHandle_t sensor_task     = nullptr;
+    TaskHandle_t i2c_sensor_task = nullptr;
+    TaskHandle_t spi_sensor_task = nullptr;
     TaskHandle_t monitoring_task = nullptr;
     TaskHandle_t storage_task    = nullptr;
     TaskHandle_t comm_task       = nullptr;
 };
 
 struct MonitoringTaskContext {
-    QueueHandle_t                  raw_sample_queue = nullptr;
+    QueueHandle_t                  i2c_sample_queue = nullptr;
+    QueueHandle_t                  spi_sample_queue = nullptr;
     QueueHandle_t                  storage_queue    = nullptr;
     QueueHandle_t                  comm_queue       = nullptr;
     PowerMonitoringService*        power_service    = nullptr;

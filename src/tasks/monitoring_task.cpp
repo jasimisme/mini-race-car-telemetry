@@ -1,6 +1,7 @@
 #include "tasks/monitoring_task.h"
 
 #include <Arduino.h>
+#include <esp_timer.h>
 #include <stdio.h>
 #include <time.h>
 
@@ -8,8 +9,10 @@
 
 namespace {
     // Unix timestamp threshold (2023-11-14) to verify NTP wall-clock sync
-    constexpr time_t VALID_EPOCH_THRESHOLD     = 1700000000;
-    constexpr uint32_t LCD_REINIT_INTERVAL_MS  = 15000;
+    constexpr time_t   VALID_EPOCH_THRESHOLD    = 1700000000;
+    constexpr uint32_t LCD_REINIT_INTERVAL_MS   = 15000;
+    constexpr int64_t  SPI_SAMPLE_MAX_AGE_US    =
+        3LL * static_cast<int64_t>(SystemConfig::SENSOR_SAMPLE_PERIOD_MS) * 1000LL;
 
     void updateLcdDisplay(Lcd1602Driver* lcd,
                           const Telemetry::ProcessedTelemetry& telemetry,
@@ -65,16 +68,19 @@ namespace {
     }
 
     void logDiagnostics(const MonitoringTaskContext* ctx) {
-        const UBaseType_t hwm_sensor = (ctx->task_handles && ctx->task_handles->sensor_task)
-                                           ? uxTaskGetStackHighWaterMark(ctx->task_handles->sensor_task)
-                                           : 0;
-        const UBaseType_t hwm_mon    = uxTaskGetStackHighWaterMark(nullptr);
-        const UBaseType_t hwm_sd     = (ctx->task_handles && ctx->task_handles->storage_task)
-                                           ? uxTaskGetStackHighWaterMark(ctx->task_handles->storage_task)
-                                           : 0;
-        const UBaseType_t hwm_comm   = (ctx->task_handles && ctx->task_handles->comm_task)
-                                           ? uxTaskGetStackHighWaterMark(ctx->task_handles->comm_task)
-                                           : 0;
+        const UBaseType_t hwm_i2c = (ctx->task_handles && ctx->task_handles->i2c_sensor_task)
+                                        ? uxTaskGetStackHighWaterMark(ctx->task_handles->i2c_sensor_task)
+                                        : 0;
+        const UBaseType_t hwm_spi = (ctx->task_handles && ctx->task_handles->spi_sensor_task)
+                                        ? uxTaskGetStackHighWaterMark(ctx->task_handles->spi_sensor_task)
+                                        : 0;
+        const UBaseType_t hwm_mon  = uxTaskGetStackHighWaterMark(nullptr);
+        const UBaseType_t hwm_sd   = (ctx->task_handles && ctx->task_handles->storage_task)
+                                         ? uxTaskGetStackHighWaterMark(ctx->task_handles->storage_task)
+                                         : 0;
+        const UBaseType_t hwm_comm = (ctx->task_handles && ctx->task_handles->comm_task)
+                                         ? uxTaskGetStackHighWaterMark(ctx->task_handles->comm_task)
+                                         : 0;
 
         const bool wf  = (ctx->health != nullptr) && ctx->health->wifi_connected.load();
         const bool mq  = (ctx->health != nullptr) && ctx->health->mqtt_connected.load();
@@ -82,9 +88,10 @@ namespace {
         const bool ntp = (ctx->health != nullptr) && ctx->health->ntp_synced.load();
 
         Serial.printf(
-            "[Diag] Heap=%luB | StackMin(B) S=%u M=%u SD=%u C=%u | Err(P/L/T)=%lu/%lu/%lu | WF=%d MQ=%d SD=%d NTP=%d\n",
+            "[Diag] Heap=%luB | StackMin(B) SI2C=%u SSPI=%u M=%u SD=%u C=%u | Err(P/L/T)=%lu/%lu/%lu | WF=%d MQ=%d SD=%d NTP=%d\n",
             static_cast<unsigned long>(ESP.getFreeHeap()),
-            static_cast<unsigned int>(hwm_sensor),
+            static_cast<unsigned int>(hwm_i2c),
+            static_cast<unsigned int>(hwm_spi),
             static_cast<unsigned int>(hwm_mon),
             static_cast<unsigned int>(hwm_sd),
             static_cast<unsigned int>(hwm_comm),
@@ -100,15 +107,16 @@ namespace {
 
 void monitoringTaskFunction(void* pvParameters) {
     auto* ctx = static_cast<MonitoringTaskContext*>(pvParameters);
-    if (ctx == nullptr || ctx->raw_sample_queue == nullptr ||
-        ctx->power_service == nullptr || ctx->light_service == nullptr ||
-        ctx->temp_service == nullptr) {
+    if (ctx == nullptr || ctx->i2c_sample_queue == nullptr ||
+        ctx->spi_sample_queue == nullptr || ctx->power_service == nullptr ||
+        ctx->light_service == nullptr || ctx->temp_service == nullptr) {
         Serial.println("[MonitoringTask] Invalid context, deleting task");
         vTaskDelete(nullptr);
         return;
     }
 
-    Telemetry::RawSensorSample raw{};
+    Telemetry::I2cSensorSample i2c_raw{};
+    Telemetry::SpiSensorSample spi_raw{};
     uint32_t last_sd_push_ms   = 0;
     uint32_t last_comm_push_ms = 0;
     uint32_t last_lcd_flip_ms  = millis();
@@ -117,15 +125,21 @@ void monitoringTaskFunction(void* pvParameters) {
     uint8_t  lcd_page          = 0;
 
     for (;;) {
-        if (xQueueReceive(ctx->raw_sample_queue, &raw, portMAX_DELAY) != pdTRUE) {
+        if (xQueueReceive(ctx->i2c_sample_queue, &i2c_raw, portMAX_DELAY) != pdTRUE) {
             continue;
         }
 
+        const bool has_spi = (xQueuePeek(ctx->spi_sample_queue, &spi_raw, pdMS_TO_TICKS(50)) == pdTRUE);
+        const int64_t spi_age_us = esp_timer_get_time() - spi_raw.monotonic_us;
+        const bool spi_fresh = has_spi && (spi_age_us <= SPI_SAMPLE_MAX_AGE_US);
+
         const auto pwr = ctx->power_service->update(
-            raw.voltage_v, raw.current_a, raw.power_valid, raw.monotonic_us);
-        const auto lgt = ctx->light_service->update(raw.light_lux, raw.light_valid);
+            i2c_raw.voltage_v, i2c_raw.current_a, i2c_raw.power_valid, i2c_raw.monotonic_us);
+        const auto lgt = ctx->light_service->update(i2c_raw.light_lux, i2c_raw.light_valid);
         const auto tmp = ctx->temp_service->update(
-            raw.temperature_c, raw.max31856_fault, raw.temp_valid);
+            spi_fresh ? spi_raw.temperature_c : 0.0f,
+            spi_fresh ? spi_raw.max31856_fault : 0xFF,
+            spi_fresh && spi_raw.temp_valid);
 
         time_t now_epoch = 0;
         time(&now_epoch);
@@ -135,7 +149,7 @@ void monitoringTaskFunction(void* pvParameters) {
         }
 
         Telemetry::ProcessedTelemetry processed{};
-        processed.monotonic_us  = raw.monotonic_us;
+        processed.monotonic_us  = i2c_raw.monotonic_us;
         processed.epoch_sec     = synced ? now_epoch : 0;
         processed.time_synced   = synced;
         processed.voltage_v     = pwr.voltage_v;

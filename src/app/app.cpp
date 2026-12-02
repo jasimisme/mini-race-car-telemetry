@@ -31,15 +31,17 @@
 #include "services/power_monitoring_service.h"
 #include "services/temperature_monitoring_service.h"
 #include "tasks/communication_task.h"
+#include "tasks/i2c_sensor_task.h"
 #include "tasks/monitoring_task.h"
-#include "tasks/sensor_task.h"
+#include "tasks/spi_sensor_task.h"
 #include "tasks/storage_task.h"
 
 namespace {
     SemaphoreHandle_t g_i2c_mutex = nullptr;
     SemaphoreHandle_t g_spi_mutex = nullptr;
 
-    QueueHandle_t g_raw_sample_queue = nullptr;
+    QueueHandle_t g_i2c_sample_queue = nullptr;
+    QueueHandle_t g_spi_sample_queue = nullptr;
     QueueHandle_t g_storage_queue    = nullptr;
     QueueHandle_t g_comm_queue       = nullptr;
 
@@ -60,7 +62,8 @@ namespace {
     Telemetry::SystemHealthStatus g_health_status{};
     TaskHandleGroup               g_task_handles{};
 
-    SensorTaskContext        g_sensor_ctx{};
+    I2cSensorTaskContext     g_i2c_sensor_ctx{};
+    SpiSensorTaskContext     g_spi_sensor_ctx{};
     MonitoringTaskContext    g_monitoring_ctx{};
     StorageTaskContext       g_storage_ctx{};
     CommunicationTaskContext g_comm_ctx{};
@@ -89,13 +92,16 @@ bool App::init() {
         return false;
     }
 
-    g_raw_sample_queue = xQueueCreate(SystemConfig::RAW_SAMPLE_QUEUE_LENGTH,
-                                      sizeof(Telemetry::RawSensorSample));
+    g_i2c_sample_queue = xQueueCreate(SystemConfig::I2C_SAMPLE_QUEUE_LENGTH,
+                                      sizeof(Telemetry::I2cSensorSample));
+    g_spi_sample_queue = xQueueCreate(SystemConfig::SPI_SAMPLE_QUEUE_LENGTH,
+                                      sizeof(Telemetry::SpiSensorSample));
     g_storage_queue    = xQueueCreate(SystemConfig::STORAGE_QUEUE_LENGTH,
                                       sizeof(Telemetry::ProcessedTelemetry));
     g_comm_queue       = xQueueCreate(SystemConfig::COMM_QUEUE_LENGTH,
                                       sizeof(Telemetry::ProcessedTelemetry));
-    if (g_raw_sample_queue == nullptr || g_storage_queue == nullptr || g_comm_queue == nullptr) {
+    if (g_i2c_sample_queue == nullptr || g_spi_sample_queue == nullptr ||
+        g_storage_queue == nullptr || g_comm_queue == nullptr) {
         Serial.println("[App] FATAL: Failed to create FreeRTOS queues");
         return false;
     }
@@ -138,12 +144,15 @@ bool App::init() {
         g_lcd->writeLines("Solar Monitor", "Starting RTOS...");
     }
 
-    g_sensor_ctx.ina219           = g_ina219;
-    g_sensor_ctx.bh1750           = g_bh1750;
-    g_sensor_ctx.max31856         = g_max31856;
-    g_sensor_ctx.raw_sample_queue = g_raw_sample_queue;
+    g_i2c_sensor_ctx.ina219           = g_ina219;
+    g_i2c_sensor_ctx.bh1750           = g_bh1750;
+    g_i2c_sensor_ctx.i2c_sample_queue = g_i2c_sample_queue;
 
-    g_monitoring_ctx.raw_sample_queue = g_raw_sample_queue;
+    g_spi_sensor_ctx.max31856         = g_max31856;
+    g_spi_sensor_ctx.spi_sample_queue = g_spi_sample_queue;
+
+    g_monitoring_ctx.i2c_sample_queue = g_i2c_sample_queue;
+    g_monitoring_ctx.spi_sample_queue = g_spi_sample_queue;
     g_monitoring_ctx.storage_queue    = g_storage_queue;
     g_monitoring_ctx.comm_queue       = g_comm_queue;
     g_monitoring_ctx.power_service    = g_power_service;
@@ -165,15 +174,28 @@ bool App::init() {
     BaseType_t res = pdPASS;
 
     res = xTaskCreatePinnedToCore(
-        sensorTaskFunction,
-        "SensorTask",
-        SystemConfig::SENSOR_TASK_STACK_BYTES,
-        &g_sensor_ctx,
-        SystemConfig::SENSOR_TASK_PRIORITY,
-        &g_task_handles.sensor_task,
-        SystemConfig::SENSOR_TASK_CORE);
+        i2cSensorTaskFunction,
+        "I2cSensorTask",
+        SystemConfig::I2C_SENSOR_TASK_STACK_BYTES,
+        &g_i2c_sensor_ctx,
+        SystemConfig::I2C_SENSOR_TASK_PRIORITY,
+        &g_task_handles.i2c_sensor_task,
+        SystemConfig::I2C_SENSOR_TASK_CORE);
     if (res != pdPASS) {
-        Serial.println("[App] FATAL: Failed to create SensorTask");
+        Serial.println("[App] FATAL: Failed to create I2cSensorTask");
+        return false;
+    }
+
+    res = xTaskCreatePinnedToCore(
+        spiSensorTaskFunction,
+        "SpiSensorTask",
+        SystemConfig::SPI_SENSOR_TASK_STACK_BYTES,
+        &g_spi_sensor_ctx,
+        SystemConfig::SPI_SENSOR_TASK_PRIORITY,
+        &g_task_handles.spi_sensor_task,
+        SystemConfig::SPI_SENSOR_TASK_CORE);
+    if (res != pdPASS) {
+        Serial.println("[App] FATAL: Failed to create SpiSensorTask");
         return false;
     }
 
