@@ -2,6 +2,7 @@
 #include <math.h>
 #include <unity.h>
 
+#include "../../src/services/environment_monitoring_service.cpp"
 #include "../../src/services/light_monitoring_service.cpp"
 #include "../../src/services/power_monitoring_service.cpp"
 #include "../../src/services/temperature_monitoring_service.cpp"
@@ -65,18 +66,43 @@ void test_light_service_validation() {
     TEST_ASSERT_EQUAL_UINT32(0, service.consecutiveErrors());
 }
 
-void test_temperature_service_fault_detection() {
+void test_temperature_service_validation() {
     TemperatureMonitoringService service;
 
-    auto ok = service.update(42.3f, 0x00, true);
+    auto ok = service.update(42.3f, true);
     TEST_ASSERT_TRUE(ok.valid);
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 42.3f, ok.temperature_c);
 
-    // Non-zero MAX31856 fault register (e.g., open thermocouple 0x01)
-    auto fault = service.update(42.3f, 0x01, true);
+    // Disconnected DS18B20 (-127 C) or out-of-range value
+    auto fault = service.update(-127.0f, true);
     TEST_ASSERT_FALSE(fault.valid);
-    TEST_ASSERT_EQUAL_UINT8(0x01, service.lastFaultCode());
     TEST_ASSERT_EQUAL_UINT32(1, service.consecutiveErrors());
+
+    auto recovered = service.update(38.5f, true);
+    TEST_ASSERT_TRUE(recovered.valid);
+    TEST_ASSERT_EQUAL_UINT32(0, service.consecutiveErrors());
+}
+
+void test_environment_service_validation() {
+    EnvironmentMonitoringService service;
+
+    auto ok = service.update(31.2f, 1011.5f, true, true);
+    TEST_ASSERT_TRUE(ok.ambient_valid);
+    TEST_ASSERT_TRUE(ok.pressure_valid);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 31.2f, ok.ambient_temp_c);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 1011.5f, ok.pressure_hpa);
+    TEST_ASSERT_EQUAL_UINT32(0, service.consecutiveErrors());
+
+    // Invalid pressure (< 300 hPa), valid ambient temp
+    auto partial = service.update(31.2f, 100.0f, true, true);
+    TEST_ASSERT_TRUE(partial.ambient_valid);
+    TEST_ASSERT_FALSE(partial.pressure_valid);
+    TEST_ASSERT_EQUAL_UINT32(1, service.consecutiveErrors());
+
+    auto recovered = service.update(30.5f, 1010.2f, true, true);
+    TEST_ASSERT_TRUE(recovered.ambient_valid);
+    TEST_ASSERT_TRUE(recovered.pressure_valid);
+    TEST_ASSERT_EQUAL_UINT32(0, service.consecutiveErrors());
 }
 
 void setup() {
@@ -85,7 +111,8 @@ void setup() {
     RUN_TEST(test_power_calculation_and_energy_integration);
     RUN_TEST(test_power_rejects_invalid_and_skips_long_gaps);
     RUN_TEST(test_light_service_validation);
-    RUN_TEST(test_temperature_service_fault_detection);
+    RUN_TEST(test_temperature_service_validation);
+    RUN_TEST(test_environment_service_validation);
     UNITY_END();
 }
 

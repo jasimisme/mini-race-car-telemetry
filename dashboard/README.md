@@ -26,5 +26,5 @@ Komponen dashboard ini berjalan terpisah dari firmware ESP32-S3 dan menerima dat
 
 - **System Status:** Status konektivitas ESP32 (`ONLINE` / `OFFLINE` dari topik LWT `solar-panel/monitoring/status`) & waktu update terakhir.
 - **Electrical Parameters:** Gauge Tegangan (`0–26 V`), Arus (`0–1 A`), Daya (`0–15 W`), dan Akumulasi Energi (`Wh`).
-- **Environmental Parameters:** Gauge Suhu Permukaan Panel (`°C`) dan Intensitas Cahaya (`lux`).
-- **Historical Measurements:** Grafik historis V/I/W, Energi (`Wh`), Suhu (`°C`), dan Cahaya (`lux`).
+- **Environmental Parameters:** Gauge Suhu Permukaan Panel (`°C`, DS18B20), Suhu Lingkungan (`°C`, GY-BMP280), Tekanan Udara (`hPa`, GY-BMP280), dan Intensitas Cahaya (`lux`, BH1750).
+- **Historical Measurements:** Grafik historis V/I/W, Energi (`Wh`), Suhu Panel vs Lingkungan (`°C`), Cahaya (`lux`), dan Tekanan Udara (`hPa`).

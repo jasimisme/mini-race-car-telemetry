@@ -8,7 +8,7 @@
 
 namespace {
     constexpr const char* CSV_HEADER =
-        "timestamp,voltage,current,power,energy,temperature,light_intensity";
+        "timestamp,voltage,current,power,energy,temperature,ambient_temperature,pressure,light_intensity";
 } // namespace
 
 DataLoggerService::DataLoggerService(SdCardDriver& sd_driver, const char* csv_file_path)
@@ -53,6 +53,8 @@ bool DataLoggerService::appendRecord(const Telemetry::ProcessedTelemetry& record
     char i_buf[16];
     char p_buf[16];
     char t_buf[16];
+    char ta_buf[16];
+    char pr_buf[16];
     char l_buf[16];
 
     formatTimestamp(record, ts_buf, sizeof(ts_buf));
@@ -60,18 +62,22 @@ bool DataLoggerService::appendRecord(const Telemetry::ProcessedTelemetry& record
     formatFloatOrNaN(record.current_a, record.power_valid, 4, i_buf, sizeof(i_buf));
     formatFloatOrNaN(record.power_w, record.power_valid, 3, p_buf, sizeof(p_buf));
     formatFloatOrNaN(record.temperature_c, record.temp_valid, 2, t_buf, sizeof(t_buf));
+    formatFloatOrNaN(record.ambient_temp_c, record.ambient_valid, 2, ta_buf, sizeof(ta_buf));
+    formatFloatOrNaN(record.pressure_hpa, record.pressure_valid, 2, pr_buf, sizeof(pr_buf));
     formatFloatOrNaN(record.light_lux, record.light_valid, 1, l_buf, sizeof(l_buf));
 
-    char row[160];
+    char row[200];
     const int len = snprintf(row,
                              sizeof(row),
-                             "%s,%s,%s,%s,%.6f,%s,%s",
+                             "%s,%s,%s,%s,%.6f,%s,%s,%s,%s",
                              ts_buf,
                              v_buf,
                              i_buf,
                              p_buf,
                              record.energy_wh,
                              t_buf,
+                             ta_buf,
+                             pr_buf,
                              l_buf);
     if (len <= 0 || static_cast<size_t>(len) >= sizeof(row)) {
         return false;

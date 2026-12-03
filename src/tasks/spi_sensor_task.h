@@ -3,11 +3,11 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 
-#include "drivers/max31856_driver.h"
+#include "drivers/bmp280_driver.h"
 
 struct SpiSensorTaskContext {
-    Max31856Driver* max31856         = nullptr;
-    QueueHandle_t   spi_sample_queue = nullptr;
+    Bmp280Driver* bmp280           = nullptr;
+    QueueHandle_t spi_sample_queue = nullptr;
 };
 
 void spiSensorTaskFunction(void* pvParameters);

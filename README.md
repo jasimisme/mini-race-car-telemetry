@@ -7,9 +7,10 @@ Sistem pemantauan panel surya berbasis IoT menggunakan **ESP32-S3 N16R8**, FreeR
 - **MCU:** ESP32-S3 N16R8 (Dual-core 240 MHz, 16 MB Flash, 8 MB OPI PSRAM, Serial via UART)
 - **Tegangan & Arus:** INA219 (I²C, rentang bus `0–26 V`, shunt standar `0.1 Ω`) — terhubung langsung ke panel surya ($V_{oc} = 22.5\text{ V}$, $I_{sc} = 0.59\text{ A}$) tanpa charge controller
 - **Cahaya Ambient:** BH1750 (I²C, satuan `lux`, tanpa konversi tak terkalibrasi ke $\text{W/m}^2$)
-- **Suhu Permukaan Panel:** MAX31856 + probe termokopel **Type-K** (SPI)
+- **Suhu Permukaan Panel:** DS18B20 (1-Wire pada `GPIO 4` dengan resistor pull-up `4.7 kΩ` ke `3.3 V`)
+- **Suhu Lingkungan & Tekanan Udara:** GY-BMP280 (SPI)
 - **Penyimpanan Lokal:** Modul MicroSD (SPI, format CSV)
-- **Layar Lokal:** LCD 1602 (16×2) dengan modul I²C PCF8574
+- **Layar Lokal:** LCD 1602 (16×2) dengan modul I²C PCF8574 (3 halaman bergilir: Daya, Suhu Panel & Cahaya + Status, serta Suhu Lingkungan & Tekanan)
 - **Dashboard:** Node-RED Dashboard (terpisah di folder `dashboard/`, menerima data dari HiveMQ)
 
 ## Pinout GPIO (ESP32-S3 N16R8)
@@ -18,18 +19,21 @@ Sistem pemantauan panel surya berbasis IoT menggunakan **ESP32-S3 N16R8**, FreeR
 |---|---|---|---|
 | I²C | SDA | `GPIO 8` | INA219 (`0x40`), BH1750 (`0x23`), LCD 1602 I²C (`0x27`) |
 | I²C | SCL | `GPIO 9` | INA219 (`0x40`), BH1750 (`0x23`), LCD 1602 I²C (`0x27`) |
-| SPI | SCK | `GPIO 12` | MAX31856, MicroSD |
-| SPI | MISO | `GPIO 13` | MAX31856, MicroSD |
-| SPI | MOSI | `GPIO 11` | MAX31856, MicroSD |
-| SPI | CS | `GPIO 14` | MAX31856 |
+| 1-Wire | DATA | `GPIO 4` | DS18B20 (+ pull-up `4.7 kΩ` ke `3.3 V`) |
+| SPI | SCK | `GPIO 12` | GY-BMP280 (`SCL`), MicroSD |
+| SPI | MISO | `GPIO 13` | GY-BMP280 (`SDO`), MicroSD |
+| SPI | MOSI | `GPIO 11` | GY-BMP280 (`SDA`), MicroSD |
+| SPI | CS | `GPIO 14` | GY-BMP280 (`CSB`) |
 | SPI | CS | `GPIO 10` | MicroSD |
 
 ## Catatan Keselamatan Kelistrikan
 
 1. **Jangan sambungkan panel surya langsung ke input daya ESP32-S3.** Gunakan suplai terregulasi (USB 5 V / regulator terpisah).
 2. **INA219 (`0–26 V`):** Pasang pada sisi positif (*high-side*: `Panel+ → IN+ → IN- → Beban+`), dan hubungkan `Panel-` ke **Common GND** bersama `GND` ESP32-S3. `VCC` modul INA219 tetap dari **`3.3 V`** ESP32-S3.
-3. **LCD 1602 I²C (`5 V` vs `3.3 V`):** Jika LCD memakai `VCC 5 V`, pasang **I²C Logic Level Shifter (`3.3 V ↔ 5 V`)** antara ESP32-S3 (`GPIO 8/9`) dan backpack PCF8574 agar jalur I²C tidak tertarik ke `5 V`.
-4. **MicroSD SPI:** Gunakan modul MicroSD `3.3 V` (atau yang benar-benar men-tri-state jalur `MISO` saat `CS = HIGH`) agar tidak mengganggu pembacaan MAX31856 di bus SPI yang sama.
+3. **DS18B20 (1-Wire):** Pastikan memasang resistor **pull-up `4.7 kΩ`** antara pin `DATA` (`GPIO 4`) dan `3.3 V` (beberapa modul probe sudah menyertakan pull-up, namun untuk sensor bare TO-92 wajib dipasang eksternal). DS18B20 memakai protokol 1-Wire, bukan I²C.
+4. **GY-BMP280 (SPI):** Pastikan suplai modul berasal dari **`3.3 V`** ESP32-S3 (jangan 5 V jika modul tidak memiliki regulator/level-shifter). Sambungkan `SCL→GPIO 12`, `SDA→GPIO 11`, `SDO→GPIO 13`, dan `CSB→GPIO 14`.
+5. **LCD 1602 I²C (`5 V` vs `3.3 V`):** Jika LCD memakai `VCC 5 V`, pasang **I²C Logic Level Shifter (`3.3 V ↔ 5 V`)** antara ESP32-S3 (`GPIO 8/9`) dan backpack PCF8574 agar jalur I²C tidak tertarik ke `5 V`.
+6. **MicroSD SPI:** Gunakan modul MicroSD `3.3 V` (atau yang benar-benar men-tri-state jalur `MISO` saat `CS = HIGH`) agar tidak mengganggu pembacaan GY-BMP280 di bus SPI yang sama.
 
 ## Struktur Direktori
 
@@ -41,9 +45,9 @@ Sistem pemantauan panel surya berbasis IoT menggunakan **ESP32-S3 N16R8**, FreeR
 ├── src/
 │   ├── app/             # app.cpp (inisialisasi bus, queue, & FreeRTOS tasks)
 │   ├── communication/   # wifi_manager.cpp (STA + NTP), mqtt_client.cpp (TCP/TLS)
-│   ├── drivers/         # ina219, bh1750, max31856, lcd1602, sd_card
-│   ├── services/        # power, light, temperature, data_logger (CSV)
-│   ├── tasks/           # i2c_sensor_task, spi_sensor_task, monitoring_task, storage_task, communication_task
+│   ├── drivers/         # ina219, bh1750, bmp280, ds18b20, lcd1602, sd_card
+│   ├── services/        # power, light, temperature, environment, data_logger (CSV)
+│   ├── tasks/           # i2c_sensor_task, spi_sensor_task, onewire_sensor_task, monitoring_task, storage_task, communication_task
 │   └── main.cpp
 ├── test/                # Unit test Unity untuk service pemrosesan
 ├── dashboard/           # Flow Node-RED Dashboard (terpisah dari firmware)
@@ -69,7 +73,7 @@ Sistem pemantauan panel surya berbasis IoT menggunakan **ESP32-S3 N16R8**, FreeR
 
 ## Checklist Pengujian Keandalan (Fase 9)
 
-- [ ] **Sensor Fault:** Lepas salah satu sensor atau probe Type-K → Serial menampilkan `ERR`/fault code, sensor lain & RTOS tetap berjalan normal, field MQTT mengirim `null` dan CSV mencatat `NaN`.
+- [ ] **Sensor Fault:** Lepas salah satu sensor (INA219 / BH1750 / DS18B20 / GY-BMP280) → Serial/LCD menampilkan `ERR`, sensor lain & RTOS tetap berjalan normal, field MQTT mengirim `null` dan CSV mencatat `NaN`.
 - [ ] **MicroSD Unavailable:** Cabut kartu MicroSD saat sistem berjalan → `StorageTask` tidak crash, LCD halaman 2 menampilkan `SD:0`, dan ketika kartu dipasang ulang sistem otomatis remount dalam ~10 detik.
 - [ ] **Wi-Fi / HiveMQ Dropout:** Matikan hotspot/Wi-Fi → topik LWT `solar-panel/monitoring/status` berubah ke `offline` di Node-RED, logging MicroSD tetap berjalan setiap 5 detik, dan setelah Wi-Fi aktif kembali sistem reconnect & sync NTP otomatis.
 - [ ] **Diagnostik Stack & Memori:** Pantau log `[Diag]` di Serial setiap 30 detik; pastikan sisa stack minimum (`StackMin`) seluruh task tetap aman jauh di atas `0` dan `Heap` stabil.

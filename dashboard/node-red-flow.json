@@ -165,7 +165,7 @@
         "rh": 0,
         "inputs": 0,
         "x": 170,
-        "y": 380,
+        "y": 420,
         "wires": [
             [
                 "fn_format_status"
@@ -177,8 +177,8 @@
         "type": "function",
         "z": "tab_solar_flow",
         "name": "Split Solar Metrics",
-        "func": "let data = msg.payload;\nif (typeof data === 'string') {\n    try {\n        data = JSON.parse(data);\n    } catch (e) {\n        node.warn('Invalid JSON payload');\n        return null;\n    }\n}\nif (!data || typeof data !== 'object') {\n    return null;\n}\n\nconst validNum = (v) => (typeof v === 'number' && Number.isFinite(v));\n\nconst msgV = validNum(data.voltage) ? { topic: 'Voltage (V)', payload: Number(data.voltage.toFixed(2)) } : null;\nconst msgI = validNum(data.current) ? { topic: 'Current (A)', payload: Number(data.current.toFixed(3)) } : null;\nconst msgP = validNum(data.power)   ? { topic: 'Power (W)', payload: Number(data.power.toFixed(2)) } : null;\nconst msgE = validNum(data.energy)  ? { topic: 'Energy (Wh)', payload: Number(data.energy.toFixed(4)) } : null;\nconst msgT = validNum(data.temperature) ? { topic: 'Panel Temp (C)', payload: Number(data.temperature.toFixed(1)) } : null;\nconst msgL = validNum(data.light_intensity) ? { topic: 'Light (lux)', payload: Number(data.light_intensity.toFixed(0)) } : null;\n\nconst nowStr = new Date().toLocaleTimeString('en-GB', { hour12: false });\nconst msgUpdated = { payload: nowStr };\n\nreturn [msgV, msgI, msgP, msgE, msgT, msgL, msgUpdated];",
-        "outputs": 7,
+        "func": "let data = msg.payload;\nif (typeof data === 'string') {\n    try {\n        data = JSON.parse(data);\n    } catch (e) {\n        node.warn('Invalid JSON payload');\n        return null;\n    }\n}\nif (!data || typeof data !== 'object') {\n    return null;\n}\n\nconst validNum = (v) => (typeof v === 'number' && Number.isFinite(v));\n\nconst msgV  = validNum(data.voltage) ? { topic: 'Voltage (V)', payload: Number(data.voltage.toFixed(2)) } : null;\nconst msgI  = validNum(data.current) ? { topic: 'Current (A)', payload: Number(data.current.toFixed(3)) } : null;\nconst msgP  = validNum(data.power)   ? { topic: 'Power (W)', payload: Number(data.power.toFixed(2)) } : null;\nconst msgE  = validNum(data.energy)  ? { topic: 'Energy (Wh)', payload: Number(data.energy.toFixed(4)) } : null;\nconst msgT  = validNum(data.temperature) ? { topic: 'Panel Temp (C)', payload: Number(data.temperature.toFixed(1)) } : null;\nconst msgL  = validNum(data.light_intensity) ? { topic: 'Light (lux)', payload: Number(data.light_intensity.toFixed(0)) } : null;\nconst msgTa = validNum(data.ambient_temperature) ? { topic: 'Ambient Temp (C)', payload: Number(data.ambient_temperature.toFixed(1)) } : null;\nconst msgPr = validNum(data.pressure) ? { topic: 'Pressure (hPa)', payload: Number(data.pressure.toFixed(1)) } : null;\n\nconst nowStr = new Date().toLocaleTimeString('en-GB', { hour12: false });\nconst msgUpdated = { payload: nowStr };\n\nreturn [msgV, msgI, msgP, msgE, msgT, msgL, msgTa, msgPr, msgUpdated];",
+        "outputs": 9,
         "timeout": 0,
         "noerr": 0,
         "initialize": "",
@@ -212,6 +212,14 @@
                 "ui_chart_light"
             ],
             [
+                "ui_gauge_ambient_temp",
+                "ui_chart_temp"
+            ],
+            [
+                "ui_gauge_pressure",
+                "ui_chart_pressure"
+            ],
+            [
                 "ui_text_last_update"
             ]
         ]
@@ -229,7 +237,7 @@
         "finalize": "",
         "libs": [],
         "x": 400,
-        "y": 380,
+        "y": 420,
         "wires": [
             [
                 "ui_text_esp32_status"
@@ -251,7 +259,7 @@
         "className": "",
         "style": false,
         "x": 660,
-        "y": 360,
+        "y": 400,
         "wires": []
     },
     {
@@ -269,7 +277,7 @@
         "className": "",
         "style": false,
         "x": 650,
-        "y": 300,
+        "y": 360,
         "wires": []
     },
     {
@@ -378,13 +386,13 @@
         "id": "ui_gauge_temp",
         "type": "ui_gauge",
         "z": "tab_solar_flow",
-        "name": "Temperature Gauge",
+        "name": "Panel Temperature Gauge",
         "group": "ui_grp_environment",
         "order": 1,
         "width": "3",
         "height": "3",
         "gtype": "gage",
-        "title": "Panel Surface Temp",
+        "title": "Panel Temp (DS18B20)",
         "label": "°C",
         "format": "{{value}}",
         "min": 0,
@@ -398,8 +406,64 @@
         "seg2": "65",
         "diff": false,
         "className": "",
-        "x": 670,
+        "x": 690,
         "y": 220,
+        "wires": []
+    },
+    {
+        "id": "ui_gauge_ambient_temp",
+        "type": "ui_gauge",
+        "z": "tab_solar_flow",
+        "name": "Ambient Temperature Gauge",
+        "group": "ui_grp_environment",
+        "order": 2,
+        "width": "3",
+        "height": "3",
+        "gtype": "gage",
+        "title": "Ambient Temp (BMP280)",
+        "label": "°C",
+        "format": "{{value}}",
+        "min": 0,
+        "max": "60",
+        "colors": [
+            "#3498db",
+            "#2ecc71",
+            "#e74c3c"
+        ],
+        "seg1": "25",
+        "seg2": "38",
+        "diff": false,
+        "className": "",
+        "x": 700,
+        "y": 280,
+        "wires": []
+    },
+    {
+        "id": "ui_gauge_pressure",
+        "type": "ui_gauge",
+        "z": "tab_solar_flow",
+        "name": "Barometric Pressure Gauge",
+        "group": "ui_grp_environment",
+        "order": 3,
+        "width": "3",
+        "height": "3",
+        "gtype": "gage",
+        "title": "Pressure (BMP280)",
+        "label": "hPa",
+        "format": "{{value}}",
+        "min": "900",
+        "max": "1100",
+        "colors": [
+            "#3498db",
+            "#2ecc71",
+            "#f39c12"
+        ],
+        "seg1": "990",
+        "seg2": "1020",
+        "diff": false,
+        "className": "",
+        "x": 700,
+        "y": 320,
         "wires": []
     },
     {
@@ -408,7 +472,7 @@
         "z": "tab_solar_flow",
         "name": "Light Gauge",
         "group": "ui_grp_environment",
-        "order": 2,
+        "order": 4,
         "width": "3",
         "height": "3",
         "gtype": "gage",
@@ -427,7 +491,7 @@
         "diff": false,
         "className": "",
         "x": 650,
-        "y": 260,
+        "y": 250,
         "wires": []
     },
     {
@@ -462,7 +526,7 @@
         "outputs": 1,
         "useDifferentColor": false,
         "className": "",
-        "x": 950,
+        "x": 960,
         "y": 100,
         "wires": [
             []
@@ -498,7 +562,7 @@
         "outputs": 1,
         "useDifferentColor": false,
         "className": "",
-        "x": 910,
+        "x": 920,
         "y": 160,
         "wires": [
             []
@@ -513,9 +577,9 @@
         "order": 3,
         "width": "6",
         "height": "4",
-        "label": "Panel Temperature (°C)",
+        "label": "Temperature History (°C)",
         "chartType": "line",
-        "legend": "false",
+        "legend": "true",
         "xformat": "HH:mm:ss",
         "interpolate": "linear",
         "nodata": "Waiting for telemetry...",
@@ -529,12 +593,13 @@
         "useOneColor": false,
         "useUTC": false,
         "colors": [
-            "#e74c3c"
+            "#e74c3c",
+            "#1abc9c"
         ],
         "outputs": 1,
         "useDifferentColor": false,
         "className": "",
-        "x": 920,
+        "x": 930,
         "y": 220,
         "wires": [
             []
@@ -570,8 +635,44 @@
         "outputs": 1,
         "useDifferentColor": false,
         "className": "",
-        "x": 930,
-        "y": 280,
+        "x": 940,
+        "y": 270,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "ui_chart_pressure",
+        "type": "ui_chart",
+        "z": "tab_solar_flow",
+        "name": "Barometric Pressure History",
+        "group": "ui_grp_charts",
+        "order": 5,
+        "width": "12",
+        "height": "4",
+        "label": "Barometric Pressure (hPa)",
+        "chartType": "line",
+        "legend": "false",
+        "xformat": "HH:mm:ss",
+        "interpolate": "linear",
+        "nodata": "Waiting for telemetry...",
+        "dot": false,
+        "ymin": "",
+        "ymax": "",
+        "removeOlder": "1",
+        "removeOlderPoints": "300",
+        "removeOlderUnit": "3600",
+        "cutout": 0,
+        "useOneColor": false,
+        "useUTC": false,
+        "colors": [
+            "#3498db"
+        ],
+        "outputs": 1,
+        "useDifferentColor": false,
+        "className": "",
+        "x": 950,
+        "y": 320,
         "wires": [
             []
         ]

@@ -170,6 +170,18 @@ bool MqttClient::publishTelemetry(const Telemetry::ProcessedTelemetry& telemetry
         doc["temperature"] = nullptr;
     }
 
+    if (telemetry.ambient_valid) {
+        doc["ambient_temperature"] = roundTo(telemetry.ambient_temp_c, 2);
+    } else {
+        doc["ambient_temperature"] = nullptr;
+    }
+
+    if (telemetry.pressure_valid) {
+        doc["pressure"] = roundTo(telemetry.pressure_hpa, 2);
+    } else {
+        doc["pressure"] = nullptr;
+    }
+
     if (telemetry.light_valid) {
         doc["light_intensity"] = roundTo(telemetry.light_lux, 1);
     } else {

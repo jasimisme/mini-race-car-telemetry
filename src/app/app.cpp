@@ -22,17 +22,20 @@
 #endif
 
 #include "drivers/bh1750_driver.h"
+#include "drivers/bmp280_driver.h"
+#include "drivers/ds18b20_driver.h"
 #include "drivers/ina219_driver.h"
 #include "drivers/lcd1602_driver.h"
-#include "drivers/max31856_driver.h"
 #include "drivers/sd_card_driver.h"
 #include "services/data_logger_service.h"
+#include "services/environment_monitoring_service.h"
 #include "services/light_monitoring_service.h"
 #include "services/power_monitoring_service.h"
 #include "services/temperature_monitoring_service.h"
 #include "tasks/communication_task.h"
 #include "tasks/i2c_sensor_task.h"
 #include "tasks/monitoring_task.h"
+#include "tasks/onewire_sensor_task.h"
 #include "tasks/spi_sensor_task.h"
 #include "tasks/storage_task.h"
 
@@ -40,21 +43,24 @@ namespace {
     SemaphoreHandle_t g_i2c_mutex = nullptr;
     SemaphoreHandle_t g_spi_mutex = nullptr;
 
-    QueueHandle_t g_i2c_sample_queue = nullptr;
-    QueueHandle_t g_spi_sample_queue = nullptr;
-    QueueHandle_t g_storage_queue    = nullptr;
-    QueueHandle_t g_comm_queue       = nullptr;
+    QueueHandle_t g_i2c_sample_queue     = nullptr;
+    QueueHandle_t g_spi_sample_queue     = nullptr;
+    QueueHandle_t g_onewire_sample_queue = nullptr;
+    QueueHandle_t g_storage_queue        = nullptr;
+    QueueHandle_t g_comm_queue           = nullptr;
 
-    Ina219Driver*   g_ina219   = nullptr;
-    Bh1750Driver*   g_bh1750   = nullptr;
-    Lcd1602Driver*  g_lcd      = nullptr;
-    Max31856Driver* g_max31856 = nullptr;
-    SdCardDriver*   g_sd_card  = nullptr;
+    Ina219Driver*  g_ina219  = nullptr;
+    Bh1750Driver*  g_bh1750  = nullptr;
+    Lcd1602Driver* g_lcd     = nullptr;
+    Bmp280Driver*  g_bmp280  = nullptr;
+    Ds18b20Driver* g_ds18b20 = nullptr;
+    SdCardDriver*  g_sd_card = nullptr;
 
     DataLoggerService*            g_data_logger   = nullptr;
     PowerMonitoringService*       g_power_service = nullptr;
     LightMonitoringService*       g_light_service = nullptr;
     TemperatureMonitoringService* g_temp_service  = nullptr;
+    EnvironmentMonitoringService* g_env_service   = nullptr;
 
     WifiManager* g_wifi_manager = nullptr;
     MqttClient*  g_mqtt_client  = nullptr;
@@ -64,6 +70,7 @@ namespace {
 
     I2cSensorTaskContext     g_i2c_sensor_ctx{};
     SpiSensorTaskContext     g_spi_sensor_ctx{};
+    OneWireSensorTaskContext g_onewire_sensor_ctx{};
     MonitoringTaskContext    g_monitoring_ctx{};
     StorageTaskContext       g_storage_ctx{};
     CommunicationTaskContext g_comm_ctx{};
@@ -79,8 +86,8 @@ bool App::init() {
     // Deassert all SPI CS pins prior to SPI bus initialization
     pinMode(SensorConfig::SD_CS_PIN, OUTPUT);
     digitalWrite(SensorConfig::SD_CS_PIN, HIGH);
-    pinMode(SensorConfig::MAX31856_CS_PIN, OUTPUT);
-    digitalWrite(SensorConfig::MAX31856_CS_PIN, HIGH);
+    pinMode(SensorConfig::BMP280_CS_PIN, OUTPUT);
+    digitalWrite(SensorConfig::BMP280_CS_PIN, HIGH);
 
     Wire.begin(SensorConfig::I2C_SDA_PIN, SensorConfig::I2C_SCL_PIN, SensorConfig::I2C_FREQ_HZ);
     SPI.begin(SensorConfig::SPI_SCK_PIN, SensorConfig::SPI_MISO_PIN, SensorConfig::SPI_MOSI_PIN, -1);
@@ -92,31 +99,37 @@ bool App::init() {
         return false;
     }
 
-    g_i2c_sample_queue = xQueueCreate(SystemConfig::I2C_SAMPLE_QUEUE_LENGTH,
-                                      sizeof(Telemetry::I2cSensorSample));
-    g_spi_sample_queue = xQueueCreate(SystemConfig::SPI_SAMPLE_QUEUE_LENGTH,
-                                      sizeof(Telemetry::SpiSensorSample));
-    g_storage_queue    = xQueueCreate(SystemConfig::STORAGE_QUEUE_LENGTH,
-                                      sizeof(Telemetry::ProcessedTelemetry));
-    g_comm_queue       = xQueueCreate(SystemConfig::COMM_QUEUE_LENGTH,
-                                      sizeof(Telemetry::ProcessedTelemetry));
+    g_i2c_sample_queue     = xQueueCreate(SystemConfig::I2C_SAMPLE_QUEUE_LENGTH,
+                                          sizeof(Telemetry::I2cSensorSample));
+    g_spi_sample_queue     = xQueueCreate(SystemConfig::SPI_SAMPLE_QUEUE_LENGTH,
+                                          sizeof(Telemetry::SpiSensorSample));
+    g_onewire_sample_queue = xQueueCreate(SystemConfig::ONEWIRE_SAMPLE_QUEUE_LENGTH,
+                                          sizeof(Telemetry::OneWireSensorSample));
+    g_storage_queue        = xQueueCreate(SystemConfig::STORAGE_QUEUE_LENGTH,
+                                          sizeof(Telemetry::ProcessedTelemetry));
+    g_comm_queue           = xQueueCreate(SystemConfig::COMM_QUEUE_LENGTH,
+                                          sizeof(Telemetry::ProcessedTelemetry));
     if (g_i2c_sample_queue == nullptr || g_spi_sample_queue == nullptr ||
-        g_storage_queue == nullptr || g_comm_queue == nullptr) {
+        g_onewire_sample_queue == nullptr || g_storage_queue == nullptr ||
+        g_comm_queue == nullptr) {
         Serial.println("[App] FATAL: Failed to create FreeRTOS queues");
         return false;
     }
 
-    g_ina219   = new Ina219Driver(Wire, SensorConfig::INA219_I2C_ADDR, g_i2c_mutex);
-    g_bh1750   = new Bh1750Driver(Wire, SensorConfig::BH1750_I2C_ADDR, g_i2c_mutex);
-    g_lcd      = new Lcd1602Driver(Wire, SensorConfig::LCD_I2C_ADDR,
-                                   SensorConfig::LCD_COLS, SensorConfig::LCD_ROWS, g_i2c_mutex);
-    g_max31856 = new Max31856Driver(SensorConfig::MAX31856_CS_PIN, SPI, g_spi_mutex);
-    g_sd_card  = new SdCardDriver(SensorConfig::SD_CS_PIN, SPI, SensorConfig::SD_SPI_FREQ_HZ, g_spi_mutex);
+    g_ina219  = new Ina219Driver(Wire, SensorConfig::INA219_I2C_ADDR, g_i2c_mutex);
+    g_bh1750  = new Bh1750Driver(Wire, SensorConfig::BH1750_I2C_ADDR, g_i2c_mutex);
+    g_lcd     = new Lcd1602Driver(Wire, SensorConfig::LCD_I2C_ADDR,
+                                  SensorConfig::LCD_COLS, SensorConfig::LCD_ROWS, g_i2c_mutex);
+    g_bmp280  = new Bmp280Driver(SensorConfig::BMP280_CS_PIN, SPI, g_spi_mutex);
+    g_ds18b20 = new Ds18b20Driver(SensorConfig::ONEWIRE_DS18B20_PIN,
+                                  SensorConfig::DS18B20_RESOLUTION_BITS);
+    g_sd_card = new SdCardDriver(SensorConfig::SD_CS_PIN, SPI, SensorConfig::SD_SPI_FREQ_HZ, g_spi_mutex);
 
     g_data_logger   = new DataLoggerService(*g_sd_card, SensorConfig::SD_CSV_FILE_PATH);
     g_power_service = new PowerMonitoringService();
     g_light_service = new LightMonitoringService();
     g_temp_service  = new TemperatureMonitoringService();
+    g_env_service   = new EnvironmentMonitoringService();
 
     g_wifi_manager = new WifiManager();
     g_mqtt_client  = new MqttClient();
@@ -125,7 +138,8 @@ bool App::init() {
     Serial.printf("[App] INA219 init   : %s\n", g_ina219->begin() ? "OK" : "FAILED");
     Serial.printf("[App] BH1750 init   : %s\n", g_bh1750->begin() ? "OK" : "FAILED");
     Serial.printf("[App] LCD1602 init  : %s\n", g_lcd->begin() ? "OK" : "FAILED");
-    Serial.printf("[App] MAX31856 init : %s\n", g_max31856->begin() ? "OK" : "FAILED");
+    Serial.printf("[App] GY-BMP280 init: %s\n", g_bmp280->begin() ? "OK" : "FAILED");
+    Serial.printf("[App] DS18B20 init  : %s\n", g_ds18b20->begin() ? "OK" : "FAILED");
 
     const bool sd_ok = g_data_logger->begin();
     g_health_status.sd_available.store(sd_ok);
@@ -148,19 +162,24 @@ bool App::init() {
     g_i2c_sensor_ctx.bh1750           = g_bh1750;
     g_i2c_sensor_ctx.i2c_sample_queue = g_i2c_sample_queue;
 
-    g_spi_sensor_ctx.max31856         = g_max31856;
+    g_spi_sensor_ctx.bmp280           = g_bmp280;
     g_spi_sensor_ctx.spi_sample_queue = g_spi_sample_queue;
 
-    g_monitoring_ctx.i2c_sample_queue = g_i2c_sample_queue;
-    g_monitoring_ctx.spi_sample_queue = g_spi_sample_queue;
-    g_monitoring_ctx.storage_queue    = g_storage_queue;
-    g_monitoring_ctx.comm_queue       = g_comm_queue;
-    g_monitoring_ctx.power_service    = g_power_service;
-    g_monitoring_ctx.light_service    = g_light_service;
-    g_monitoring_ctx.temp_service     = g_temp_service;
-    g_monitoring_ctx.lcd              = g_lcd;
-    g_monitoring_ctx.health           = &g_health_status;
-    g_monitoring_ctx.task_handles     = &g_task_handles;
+    g_onewire_sensor_ctx.ds18b20              = g_ds18b20;
+    g_onewire_sensor_ctx.onewire_sample_queue = g_onewire_sample_queue;
+
+    g_monitoring_ctx.i2c_sample_queue     = g_i2c_sample_queue;
+    g_monitoring_ctx.spi_sample_queue     = g_spi_sample_queue;
+    g_monitoring_ctx.onewire_sample_queue = g_onewire_sample_queue;
+    g_monitoring_ctx.storage_queue        = g_storage_queue;
+    g_monitoring_ctx.comm_queue           = g_comm_queue;
+    g_monitoring_ctx.power_service        = g_power_service;
+    g_monitoring_ctx.light_service        = g_light_service;
+    g_monitoring_ctx.temp_service         = g_temp_service;
+    g_monitoring_ctx.env_service          = g_env_service;
+    g_monitoring_ctx.lcd                  = g_lcd;
+    g_monitoring_ctx.health               = &g_health_status;
+    g_monitoring_ctx.task_handles         = &g_task_handles;
 
     g_storage_ctx.storage_queue = g_storage_queue;
     g_storage_ctx.storage       = g_data_logger;
@@ -196,6 +215,19 @@ bool App::init() {
         SystemConfig::SPI_SENSOR_TASK_CORE);
     if (res != pdPASS) {
         Serial.println("[App] FATAL: Failed to create SpiSensorTask");
+        return false;
+    }
+
+    res = xTaskCreatePinnedToCore(
+        oneWireSensorTaskFunction,
+        "OneWireTask",
+        SystemConfig::ONEWIRE_SENSOR_TASK_STACK_BYTES,
+        &g_onewire_sensor_ctx,
+        SystemConfig::ONEWIRE_SENSOR_TASK_PRIORITY,
+        &g_task_handles.onewire_sensor_task,
+        SystemConfig::ONEWIRE_SENSOR_TASK_CORE);
+    if (res != pdPASS) {
+        Serial.println("[App] FATAL: Failed to create OneWireTask");
         return false;
     }
 

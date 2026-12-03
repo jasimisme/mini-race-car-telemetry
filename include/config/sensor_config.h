@@ -5,7 +5,7 @@
 namespace SensorConfig {
 
     // -------------------------------------------------------------------------
-    // I2C Bus Pin Mapping (ESP32-S3 N16R8) - Shared by INA219 and BH1750
+    // I2C Bus Pin Mapping (ESP32-S3 N16R8) - Shared by INA219, BH1750, LCD1602
     // -------------------------------------------------------------------------
     constexpr int8_t I2C_SDA_PIN  = 8;
     constexpr int8_t I2C_SCL_PIN  = 9;
@@ -21,18 +21,25 @@ namespace SensorConfig {
     constexpr uint8_t LCD_ROWS = 2;
 
     // -------------------------------------------------------------------------
-    // SPI Bus Pin Mapping (ESP32-S3 N16R8) - Shared by MAX31856 and MicroSD
+    // 1-Wire Bus Pin Mapping (ESP32-S3 N16R8) - DS18B20 Panel Temperature
+    // Requires external 4.7 kOhm pull-up resistor between DATA and 3.3V.
+    // -------------------------------------------------------------------------
+    constexpr int8_t  ONEWIRE_DS18B20_PIN     = 4;
+    constexpr uint8_t DS18B20_RESOLUTION_BITS = 12; // 12-bit (0.0625 C, ~750 ms conversion)
+
+    // -------------------------------------------------------------------------
+    // SPI Bus Pin Mapping (ESP32-S3 N16R8) - Shared by GY-BMP280 and MicroSD
     // Note: GPIO 26-37 are reserved for Flash and Octal PSRAM on N16R8 modules.
     // -------------------------------------------------------------------------
-    constexpr int8_t SPI_SCK_PIN      = 12;
-    constexpr int8_t SPI_MISO_PIN     = 13;
-    constexpr int8_t SPI_MOSI_PIN     = 11;
-    constexpr int8_t MAX31856_CS_PIN  = 14;
-    constexpr int8_t SD_CS_PIN        = 10;
+    constexpr int8_t SPI_SCK_PIN    = 12;
+    constexpr int8_t SPI_MISO_PIN   = 13;
+    constexpr int8_t SPI_MOSI_PIN   = 11;
+    constexpr int8_t BMP280_CS_PIN  = 14;
+    constexpr int8_t SD_CS_PIN      = 10;
 
     // SPI Clock Speeds (conservative for jumper wiring; increase after bench verification)
-    constexpr uint32_t MAX31856_SPI_FREQ_HZ = 1000000; // 1 MHz (MAX31856 uses SPI Mode 1 or 3)
-    constexpr uint32_t SD_SPI_FREQ_HZ       = 4000000; // 4 MHz (MicroSD uses SPI Mode 0)
+    constexpr uint32_t BMP280_SPI_FREQ_HZ = 1000000; // 1 MHz (BMP280 supports SPI Mode 0/3)
+    constexpr uint32_t SD_SPI_FREQ_HZ     = 4000000; // 4 MHz (MicroSD uses SPI Mode 0)
 
     // -------------------------------------------------------------------------
     // INA219 Electrical & Calibration Limits
@@ -51,10 +58,18 @@ namespace SensorConfig {
     constexpr float LIGHT_VALID_MAX_LUX     = 65535.0f;
 
     // -------------------------------------------------------------------------
-    // MAX31856 + Type-K Thermocouple Limits
+    // DS18B20 Panel Surface Temperature Limits
     // -------------------------------------------------------------------------
     constexpr float TEMP_VALID_MIN_C        = -40.0f;
-    constexpr float TEMP_VALID_MAX_C        = 150.0f;
+    constexpr float TEMP_VALID_MAX_C        = 125.0f;
+
+    // -------------------------------------------------------------------------
+    // GY-BMP280 Ambient Temperature & Barometric Pressure Limits
+    // -------------------------------------------------------------------------
+    constexpr float AMBIENT_TEMP_VALID_MIN_C = -40.0f;
+    constexpr float AMBIENT_TEMP_VALID_MAX_C = 85.0f;
+    constexpr float PRESSURE_VALID_MIN_HPA   = 300.0f;
+    constexpr float PRESSURE_VALID_MAX_HPA   = 1100.0f;
 
     // -------------------------------------------------------------------------
     // MicroSD CSV Storage Configuration

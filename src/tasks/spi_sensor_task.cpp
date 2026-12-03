@@ -26,16 +26,19 @@ void spiSensorTaskFunction(void* pvParameters) {
         const uint32_t now_ms = millis();
         if (now_ms - last_reinit_ms >= SPI_SENSOR_REINIT_INTERVAL_MS) {
             last_reinit_ms = now_ms;
-            if (ctx->max31856 != nullptr && !ctx->max31856->isReady()) {
-                ctx->max31856->begin();
+            if (ctx->bmp280 != nullptr && !ctx->bmp280->isReady()) {
+                ctx->bmp280->begin();
             }
         }
 
         Telemetry::SpiSensorSample sample{};
         sample.monotonic_us = esp_timer_get_time();
 
-        if (ctx->max31856 != nullptr) {
-            sample.temp_valid = ctx->max31856->read(sample.temperature_c, sample.max31856_fault);
+        if (ctx->bmp280 != nullptr) {
+            ctx->bmp280->read(sample.ambient_temp_c,
+                              sample.pressure_hpa,
+                              sample.ambient_valid,
+                              sample.pressure_valid);
         }
 
         // Mailbox queue (length 1): always keep the latest SPI sensor reading

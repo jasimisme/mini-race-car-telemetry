@@ -78,6 +78,8 @@ def generate_telemetry():
     current = 0.4 + 0.2 * math.sin(elapsed / 8.0)
 
     temperature = 32.0 + 5.0 * math.sin(elapsed / 20.0)
+    ambient_temperature = 29.0 + 2.5 * math.sin(elapsed / 25.0)
+    pressure = 1011.0 + 1.5 * math.sin(elapsed / 30.0)
     light = 10000.0 + 4000.0 * math.sin(elapsed / 12.0)
 
     # Calculate electrical power
@@ -105,10 +107,14 @@ def generate_telemetry():
         "energy": round(energy_wh, 6),
 
         "temperature": round(temperature, 2),
+        "ambient_temperature": round(ambient_temperature, 2),
+        "pressure": round(pressure, 2),
         "light_intensity": round(light, 2),
 
         "power_valid": True,
         "temp_valid": True,
+        "ambient_valid": True,
+        "pressure_valid": True,
         "light_valid": True
     }
 
