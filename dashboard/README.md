@@ -25,6 +25,10 @@ Komponen dashboard ini berjalan terpisah dari firmware ESP32-S3 dan menerima dat
 ## Daftar Elemen yang Ditampilkan
 
 - **System Status:** Status konektivitas ESP32 (`ONLINE` / `OFFLINE` dari topik LWT `solar-panel/monitoring/status`) & waktu update terakhir.
-- **Electrical Parameters:** Gauge Tegangan (`0–26 V`), Arus (`0–1 A`), Daya (`0–15 W`), dan Akumulasi Energi (`Wh`).
-- **Environmental Parameters:** Gauge Suhu Permukaan Panel (`°C`, DS18B20), Suhu Lingkungan (`°C`, GY-BMP280), Tekanan Udara (`hPa`, GY-BMP280), dan Intensitas Cahaya (`lux`, BH1750).
-- **Historical Measurements:** Grafik historis V/I/W, Energi (`Wh`), Suhu Panel vs Lingkungan (`°C`), Cahaya (`lux`), dan Tekanan Udara (`hPa`).
+- **Electrical Parameters (INA219):** Gauge Tegangan (`0–26 V`), Arus (`0–1 A`), Daya (`0–15 W`), dan Akumulasi Energi (`Wh`).
+- **Environmental Parameters:**
+  - **Panel Temp (DS18B20):** Gauge suhu permukaan panel (`°C`) dari field MQTT `temperature`.
+  - **Ambient Temp (BMP280):** Gauge suhu lingkungan (`°C`) dari field MQTT `ambient_temperature`.
+  - **Pressure (BMP280):** Gauge tekanan udara (`900–1100 hPa`) dari field MQTT `pressure`.
+  - **Ambient Illuminance (BH1750):** Gauge intensitas cahaya (`0–65535 lux`) dari field MQTT `light_intensity`.
+- **Historical Measurements:** Grafik historis V/I/W, Energi (`Wh`), perbandingan Suhu Panel vs Lingkungan (`°C`), Cahaya (`lux`), dan Tekanan Udara (`hPa`).

@@ -40,8 +40,11 @@
 #include "tasks/storage_task.h"
 
 namespace {
-    SemaphoreHandle_t g_i2c_mutex = nullptr;
-    SemaphoreHandle_t g_spi_mutex = nullptr;
+    SemaphoreHandle_t g_i2c_mutex    = nullptr;
+    SemaphoreHandle_t g_spi_mutex    = nullptr;
+    SemaphoreHandle_t g_sd_spi_mutex = nullptr;
+
+    SPIClass g_sd_spi(HSPI);
 
     QueueHandle_t g_i2c_sample_queue     = nullptr;
     QueueHandle_t g_spi_sample_queue     = nullptr;
@@ -91,10 +94,15 @@ bool App::init() {
 
     Wire.begin(SensorConfig::I2C_SDA_PIN, SensorConfig::I2C_SCL_PIN, SensorConfig::I2C_FREQ_HZ);
     SPI.begin(SensorConfig::SPI_SCK_PIN, SensorConfig::SPI_MISO_PIN, SensorConfig::SPI_MOSI_PIN, -1);
+    g_sd_spi.begin(SensorConfig::SD_SPI_SCK_PIN,
+                   SensorConfig::SD_SPI_MISO_PIN,
+                   SensorConfig::SD_SPI_MOSI_PIN,
+                   -1);
 
-    g_i2c_mutex = xSemaphoreCreateMutex();
-    g_spi_mutex = xSemaphoreCreateMutex();
-    if (g_i2c_mutex == nullptr || g_spi_mutex == nullptr) {
+    g_i2c_mutex    = xSemaphoreCreateMutex();
+    g_spi_mutex    = xSemaphoreCreateMutex();
+    g_sd_spi_mutex = xSemaphoreCreateMutex();
+    if (g_i2c_mutex == nullptr || g_spi_mutex == nullptr || g_sd_spi_mutex == nullptr) {
         Serial.println("[App] FATAL: Failed to create bus mutexes");
         return false;
     }
@@ -123,7 +131,10 @@ bool App::init() {
     g_bmp280  = new Bmp280Driver(SensorConfig::BMP280_CS_PIN, SPI, g_spi_mutex);
     g_ds18b20 = new Ds18b20Driver(SensorConfig::ONEWIRE_DS18B20_PIN,
                                   SensorConfig::DS18B20_RESOLUTION_BITS);
-    g_sd_card = new SdCardDriver(SensorConfig::SD_CS_PIN, SPI, SensorConfig::SD_SPI_FREQ_HZ, g_spi_mutex);
+    g_sd_card = new SdCardDriver(SensorConfig::SD_CS_PIN,
+                                 g_sd_spi,
+                                 SensorConfig::SD_SPI_FREQ_HZ,
+                                 g_sd_spi_mutex);
 
     g_data_logger   = new DataLoggerService(*g_sd_card, SensorConfig::SD_CSV_FILE_PATH);
     g_power_service = new PowerMonitoringService();

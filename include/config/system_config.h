@@ -39,7 +39,7 @@ namespace SystemConfig {
     constexpr uint32_t COMM_TASK_STACK_BYTES           = 10240; // Extra stack for mbedTLS (MQTT over TLS)
 
     // Core Affinity:
-    //   Core 0: Wi-Fi/MQTT communication + SPI peripherals (GY-BMP280, MicroSD)
+    //   Core 0: Wi-Fi/MQTT communication + FSPI (GY-BMP280) + HSPI (HW-203 MicroSD)
     //   Core 1: I2C sensors (INA219, BH1750) + 1-Wire (DS18B20) + monitoring/LCD
     constexpr BaseType_t I2C_SENSOR_TASK_CORE     = 1;
     constexpr BaseType_t SPI_SENSOR_TASK_CORE     = 0;

@@ -28,14 +28,23 @@ namespace SensorConfig {
     constexpr uint8_t DS18B20_RESOLUTION_BITS = 12; // 12-bit (0.0625 C, ~750 ms conversion)
 
     // -------------------------------------------------------------------------
-    // SPI Bus Pin Mapping (ESP32-S3 N16R8) - Shared by GY-BMP280 and MicroSD
+    // SPI1 Bus Pin Mapping (FSPI, ESP32-S3 N16R8) - GY-BMP280
     // Note: GPIO 26-37 are reserved for Flash and Octal PSRAM on N16R8 modules.
     // -------------------------------------------------------------------------
     constexpr int8_t SPI_SCK_PIN    = 12;
     constexpr int8_t SPI_MISO_PIN   = 13;
     constexpr int8_t SPI_MOSI_PIN   = 11;
     constexpr int8_t BMP280_CS_PIN  = 14;
-    constexpr int8_t SD_CS_PIN      = 10;
+
+    // -------------------------------------------------------------------------
+    // SPI2 Bus Pin Mapping (HSPI, ESP32-S3 N16R8) - HW-203 MicroSD Reader
+    // Dedicated SPI bus avoids MISO contention from HW-203's 74LVC125A buffer
+    // (whose MISO OE pin is tied to GND and never tri-states when CS is HIGH).
+    // -------------------------------------------------------------------------
+    constexpr int8_t SD_SPI_SCK_PIN  = 15;
+    constexpr int8_t SD_SPI_MOSI_PIN = 16;
+    constexpr int8_t SD_SPI_MISO_PIN = 17;
+    constexpr int8_t SD_CS_PIN       = 10;
 
     // SPI Clock Speeds (conservative for jumper wiring; increase after bench verification)
     constexpr uint32_t BMP280_SPI_FREQ_HZ = 1000000; // 1 MHz (BMP280 supports SPI Mode 0/3)
