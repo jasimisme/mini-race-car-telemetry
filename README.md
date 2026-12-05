@@ -1,17 +1,18 @@
 # Smart Solar Panel Monitoring System
 
-Sistem pemantauan panel surya berbasis IoT menggunakan **ESP32-S3 N16R8**, FreeRTOS, MicroSD CSV logging, LCD 1602 I²C, MQTT (HiveMQ), dan Dashboard Node-RED.
+Sistem pemantauan panel surya berbasis IoT menggunakan **ESP32-S3 N16R8**, FreeRTOS, MicroSD CSV logging, LCD 1602 I²C, **Wi-Fi SoftAP + UDP dua arah**, dan Dashboard Node-RED.
 
 ## Spesifikasi Perangkat Keras
 
-- **MCU:** ESP32-S3 N16R8 (Dual-core 240 MHz, 16 MB Flash, 8 MB OPI PSRAM, Serial via UART)
+- **MCU:** ESP32-S3 N16R8 (Dual-core 240 MHz, 16 MB Flash, 8 MB OPI PSRAM, Serial via USB CDC)
 - **Tegangan & Arus:** INA219 (I²C, rentang bus `0–26 V`, shunt standar `0.1 Ω`) — terhubung langsung ke panel surya ($V_{oc} = 22.5\text{ V}$, $I_{sc} = 0.59\text{ A}$) tanpa charge controller
 - **Cahaya Ambient:** BH1750 (I²C, satuan `lux`, tanpa konversi tak terkalibrasi ke $\text{W/m}^2$)
 - **Suhu Permukaan Panel:** DS18B20 (1-Wire pada `GPIO 4` dengan resistor pull-up `4.7 kΩ` ke `3.3 V`)
 - **Suhu Lingkungan & Tekanan Udara:** GY-BMP280 (SPI1 / `FSPI`)
 - **Penyimpanan Lokal:** Modul MicroSD **HW-203** (SPI2 / `HSPI` terpisah, format CSV)
 - **Layar Lokal:** LCD 1602 (16×2) dengan modul I²C PCF8574 (3 halaman bergilir: Daya, Suhu Panel & Cahaya + Status, serta Suhu Lingkungan & Tekanan)
-- **Dashboard:** Node-RED Dashboard (terpisah di folder `dashboard/`, menerima data dari HiveMQ)
+- **Komunikasi Lokal:** ESP32 sebagai **SoftAP** (`PV-Smart-Monitor`, IP `192.168.4.1`) mengirim telemetry UDP broadcast ke port `5005` dan menerima perintah kontrol UDP dari Node-RED di port `5006`
+- **Dashboard:** Node-RED Dashboard (terpisah di folder `dashboard/`, berjalan di laptop)
 
 ## Pinout GPIO (ESP32-S3 N16R8)
 
@@ -37,56 +38,54 @@ Sistem pemantauan panel surya berbasis IoT menggunakan **ESP32-S3 N16R8**, FreeR
 4. **GY-BMP280 (SPI1 / `FSPI`):** Pastikan suplai modul berasal dari **`3.3 V`** ESP32-S3 (jangan 5 V jika modul tidak memiliki regulator/level-shifter). Sambungkan `SCL→GPIO 12`, `SDA→GPIO 11`, `SDO→GPIO 13`, dan `CSB→GPIO 14`.
 5. **HW-203 MicroSD (SPI2 / `HSPI`):**
    - Hubungkan **`VCC` HW-203 ke `5 V`** ESP32-S3 (karena modul HW-203 memiliki regulator onboard AMS1117-3.3; jika diberi 3.3 V tegangannya bisa turun di bawah batas kerja kartu SD). Level sinyal IO modul ini tetap `3.3 V` karena buffer 74LVC125A disuplai dari output regulator 3.3 V tersebut.
-   - HW-203 dipisahkan ke bus **SPI2 (`HSPI`)** (`GPIO 15/16/17/10`) karena buffer `MISO` 74LVC125A pada HW-203 mengikat pin $\overline{\text{OE}}$ langsung ke `GND`, sehingga tidak pernah men-tri-state jalur `MISO` saat `CS = HIGH`. Pemisahan bus memastikan **GY-BMP280** dan **HW-203** berjalan bersamaan tanpa konflik MISO dan tanpa modifikasi solder pada modul HW-203.
+   - HW-203 dipisahkan ke bus **SPI2 (`HSPI`)** (`GPIO 15/16/17/10`) karena buffer `MISO` 74LVC125A pada HW-203 mengikat pin $\overline{\text{OE}}$ langsung ke `GND`, sehingga tidak pernah men-tri-state jalur `MISO` saat `CS = HIGH`.
 6. **LCD 1602 I²C (`5 V` vs `3.3 V`):** Jika LCD memakai `VCC 5 V`, pasang **I²C Logic Level Shifter (`3.3 V ↔ 5 V`)** antara ESP32-S3 (`GPIO 8/9`) dan backpack PCF8574 agar jalur I²C tidak tertarik ke `5 V`.
 
-## Integrasi Dashboard Node-RED (DS18B20 & GY-BMP280)
+## Integrasi SoftAP + UDP & Dashboard Node-RED
 
-Flow [dashboard/node-red-flow.json](dashboard/node-red-flow.json) sudah diperbarui untuk memproses payload JSON MQTT dari sensor baru:
-- **DS18B20 (`temperature`):** Ditampilkan pada gauge **Panel Temp (DS18B20)** (`°C`) dan digabungkan pada grafik **Temperature History (°C)**.
-- **GY-BMP280 (`ambient_temperature` & `pressure`):** Ditampilkan pada gauge **Ambient Temp (BMP280)** (`°C`), gauge **Pressure (BMP280)** (`hPa`), seri kedua pada grafik **Temperature History (°C)**, serta grafik **Barometric Pressure (hPa)**.
-- **BH1750 (`light_intensity`) & INA219 (`voltage`, `current`, `power`, `energy`):** Tetap tampil pada gauge & grafik historis masing-masing.
-- Lihat panduan lengkap import & konfigurasi broker di [dashboard/README.md](dashboard/README.md).
+- **Wi-Fi SoftAP:** SSID `PV-Smart-Monitor`, password `solar1234`, IP ESP32 `192.168.4.1` (konfigurasi di `include/config/system_config.h`).
+- **Telemetry (ESP32 → Laptop):** Paket JSON dikirim via UDP broadcast ke `192.168.4.255:5005` (berisi `voltage`, `current`, `power`, `energy`, `temperature` DS18B20, `ambient_temperature` BMP280, `pressure` BMP280, `light_intensity` BH1750, serta status kontrol).
+- **Kontrol (Node-RED → ESP32):** Node-RED mengirim perintah JSON ke `192.168.4.1:5006` (`lcd_backlight`, `sd_logging`, `set_interval`, `reset_energy`, dan `sync_time`), lalu ESP32 membalas paket `ack` ke port `5005`.
+- Lihat panduan lengkap di [dashboard/README.md](dashboard/README.md).
 
 ## Struktur Direktori
 
 ```text
 ├── include/
-│   ├── common/          # Struct telemetri & BusGuard mutex RAII
-│   ├── config/          # system_config.h, sensor_config.h, secrets.h.example
+│   ├── common/          # Struct telemetri, ControlCommand & BusGuard mutex RAII
+│   ├── config/          # system_config.h, sensor_config.h
 │   └── interfaces/      # ISensor, IStorage
 ├── src/
 │   ├── app/             # app.cpp (inisialisasi bus, queue, & FreeRTOS tasks)
-│   ├── communication/   # wifi_manager.cpp (STA + NTP), mqtt_client.cpp (TCP/TLS)
+│   ├── communication/   # softap_manager.cpp (SoftAP), udp_telemetry_client.cpp (UDP TX/RX)
 │   ├── drivers/         # ina219, bh1750, bmp280, ds18b20, lcd1602, sd_card
 │   ├── services/        # power, light, temperature, environment, data_logger (CSV)
 │   ├── tasks/           # i2c_sensor_task, spi_sensor_task, onewire_sensor_task, monitoring_task, storage_task, communication_task
 │   └── main.cpp
 ├── test/                # Unit test Unity untuk service pemrosesan
-├── dashboard/           # Flow Node-RED Dashboard (terpisah dari firmware)
+├── dashboard/           # Flow Node-RED Dashboard (UDP In :5005 & UDP Out :5006)
 └── platformio.ini
 ```
 
 ## Cara Build, Upload, & Uji
 
-1. Salin `include/config/secrets.h.example` menjadi `include/config/secrets.h` lalu isi SSID Wi-Fi, password, host broker HiveMQ, port (`8883` TLS atau `1883` TCP), dan kredensial MQTT.
-2. Build firmware:
+1. Build firmware:
    ```bash
    pio run
    ```
-3. Upload via port **UART** & buka Serial Monitor (`115200` baud):
+2. Upload via port **`USB`** (USB CDC aktif) & buka Serial Monitor (`115200` baud):
    ```bash
    pio run -t upload -t monitor
    ```
-4. Jalankan unit test pada board ESP32-S3:
+3. Jalankan unit test pada board ESP32-S3:
    ```bash
    pio test
    ```
-5. Import `dashboard/node-red-flow.json` ke Node-RED sesuai panduan di [dashboard/README.md](dashboard/README.md).
+4. Sambungkan Wi-Fi laptop ke `PV-Smart-Monitor` lalu import `dashboard/node-red-flow.json` ke Node-RED sesuai panduan di [dashboard/README.md](dashboard/README.md).
 
-## Checklist Pengujian Keandalan (Fase 9)
+## Checklist Pengujian Keandalan
 
-- [ ] **Sensor Fault:** Lepas salah satu sensor (INA219 / BH1750 / DS18B20 / GY-BMP280) → Serial/LCD menampilkan `ERR`, sensor lain & RTOS tetap berjalan normal, field MQTT mengirim `null` dan CSV mencatat `NaN`.
+- [ ] **Sensor Fault:** Lepas salah satu sensor (INA219 / BH1750 / DS18B20 / GY-BMP280) → Serial/LCD menampilkan `ERR`, sensor lain & RTOS tetap berjalan normal, field UDP mengirim `null` dan CSV mencatat `NaN`.
 - [ ] **MicroSD Unavailable:** Cabut kartu MicroSD dari modul HW-203 saat sistem berjalan → `StorageTask` tidak crash, LCD halaman 2 menampilkan `SD:0`, dan ketika kartu dipasang ulang sistem otomatis remount dalam ~10 detik.
-- [ ] **Wi-Fi / HiveMQ Dropout:** Matikan hotspot/Wi-Fi → topik LWT `solar-panel/monitoring/status` berubah ke `offline` di Node-RED, logging MicroSD tetap berjalan setiap 5 detik, dan setelah Wi-Fi aktif kembali sistem reconnect & sync NTP otomatis.
+- [ ] **Kontrol UDP Dua Arah:** Uji switch **LCD Backlight**, **MicroSD Logging**, dropdown **Send Interval**, tombol **Reset Energy**, dan **Sync Laptop Clock** dari Node-RED → pastikan `ESP32 Command ACK` tampil hijau (`OK`) dan aksi langsung berjalan di ESP32.
 - [ ] **Diagnostik Stack & Memori:** Pantau log `[Diag]` di Serial setiap 30 detik; pastikan sisa stack minimum (`StackMin`) seluruh task tetap aman jauh di atas `0` dan `Heap` stabil.

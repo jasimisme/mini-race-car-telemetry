@@ -2,9 +2,9 @@
     {
         "id": "tab_solar_flow",
         "type": "tab",
-        "label": "Smart Solar Monitor",
+        "label": "Smart Solar Monitor (SoftAP + UDP)",
         "disabled": false,
-        "info": "MQTT subscriber flow for ESP32-S3 Smart Solar Panel Monitoring System"
+        "info": "Bidirectional UDP telemetry & control flow for ESP32-S3 SoftAP Smart Solar Panel Monitoring System"
     },
     {
         "id": "ui_base_solar",
@@ -55,9 +55,19 @@
     {
         "id": "ui_grp_status",
         "type": "ui_group",
-        "name": "System Status",
+        "name": "System Status (SoftAP UDP)",
         "tab": "ui_tab_solar",
         "order": 1,
+        "disp": true,
+        "width": "12",
+        "collapse": false
+    },
+    {
+        "id": "ui_grp_control",
+        "type": "ui_group",
+        "name": "Remote Control (Node-RED -> ESP32 UDP :5006)",
+        "tab": "ui_tab_solar",
+        "order": 2,
         "disp": true,
         "width": "12",
         "collapse": false
@@ -67,7 +77,7 @@
         "type": "ui_group",
         "name": "Electrical Parameters (INA219)",
         "tab": "ui_tab_solar",
-        "order": 2,
+        "order": 3,
         "disp": true,
         "width": "6",
         "collapse": false
@@ -77,7 +87,7 @@
         "type": "ui_group",
         "name": "Environmental Parameters",
         "tab": "ui_tab_solar",
-        "order": 3,
+        "order": 4,
         "disp": true,
         "width": "6",
         "collapse": false
@@ -87,63 +97,23 @@
         "type": "ui_group",
         "name": "Historical Measurements",
         "tab": "ui_tab_solar",
-        "order": 4,
+        "order": 5,
         "disp": true,
         "width": "12",
         "collapse": false
     },
     {
-        "id": "tls_hivemq_cfg",
-        "type": "tls-config",
-        "name": "HiveMQ Cloud TLS",
-        "cert": "",
-        "key": "",
-        "ca": "",
-        "certname": "",
-        "keyname": "",
-        "caname": "",
-        "servername": "",
-        "verifyservercert": true,
-        "alpnprotocol": ""
-    },
-    {
-        "id": "mqtt_hivemq_broker",
-        "type": "mqtt-broker",
-        "name": "HiveMQ Cloud Broker",
-        "broker": "YOUR_CLUSTER.s1.eu.hivemq.cloud",
-        "port": "8883",
-        "tls": "tls_hivemq_cfg",
-        "clientid": "nodered-solar-dashboard",
-        "autoConnect": true,
-        "usetls": true,
-        "protocolVersion": "4",
-        "keepalive": "60",
-        "cleansession": true,
-        "autoUnsubscribe": true,
-        "birthTopic": "",
-        "birthQos": "0",
-        "birthPayload": "",
-        "closeTopic": "",
-        "closeQos": "0",
-        "closePayload": "",
-        "willTopic": "",
-        "willQos": "0",
-        "willPayload": ""
-    },
-    {
-        "id": "mqtt_in_data",
-        "type": "mqtt in",
+        "id": "udp_in_telemetry",
+        "type": "udp in",
         "z": "tab_solar_flow",
-        "name": "Telemetry Data",
-        "topic": "solar-panel/monitoring/data",
-        "qos": "0",
-        "datatype": "auto-detect",
-        "broker": "mqtt_hivemq_broker",
-        "nl": false,
-        "rap": true,
-        "rh": 0,
-        "inputs": 0,
-        "x": 140,
+        "name": "UDP Telemetry Receiver (:5005)",
+        "iface": "",
+        "port": "5005",
+        "ipv": "udp4",
+        "multicast": "false",
+        "group": "",
+        "datatype": "utf8",
+        "x": 160,
         "y": 180,
         "wires": [
             [
@@ -152,40 +122,35 @@
         ]
     },
     {
-        "id": "mqtt_in_status",
-        "type": "mqtt in",
+        "id": "udp_out_control",
+        "type": "udp out",
         "z": "tab_solar_flow",
-        "name": "ESP32 Connectivity Status",
-        "topic": "solar-panel/monitoring/status",
-        "qos": "1",
-        "datatype": "utf8",
-        "broker": "mqtt_hivemq_broker",
-        "nl": false,
-        "rap": true,
-        "rh": 0,
-        "inputs": 0,
-        "x": 170,
-        "y": 420,
-        "wires": [
-            [
-                "fn_format_status"
-            ]
-        ]
+        "name": "UDP Control Sender (192.168.4.1:5006)",
+        "addr": "192.168.4.1",
+        "iface": "",
+        "port": "5006",
+        "ipv": "udp4",
+        "outport": "",
+        "base64": false,
+        "multicast": "false",
+        "x": 850,
+        "y": 540,
+        "wires": []
     },
     {
         "id": "fn_parse_telemetry",
         "type": "function",
         "z": "tab_solar_flow",
-        "name": "Split Solar Metrics",
-        "func": "let data = msg.payload;\nif (typeof data === 'string') {\n    try {\n        data = JSON.parse(data);\n    } catch (e) {\n        node.warn('Invalid JSON payload');\n        return null;\n    }\n}\nif (!data || typeof data !== 'object') {\n    return null;\n}\n\nconst validNum = (v) => (typeof v === 'number' && Number.isFinite(v));\n\nconst msgV  = validNum(data.voltage) ? { topic: 'Voltage (V)', payload: Number(data.voltage.toFixed(2)) } : null;\nconst msgI  = validNum(data.current) ? { topic: 'Current (A)', payload: Number(data.current.toFixed(3)) } : null;\nconst msgP  = validNum(data.power)   ? { topic: 'Power (W)', payload: Number(data.power.toFixed(2)) } : null;\nconst msgE  = validNum(data.energy)  ? { topic: 'Energy (Wh)', payload: Number(data.energy.toFixed(4)) } : null;\nconst msgT  = validNum(data.temperature) ? { topic: 'Panel Temp (C)', payload: Number(data.temperature.toFixed(1)) } : null;\nconst msgL  = validNum(data.light_intensity) ? { topic: 'Light (lux)', payload: Number(data.light_intensity.toFixed(0)) } : null;\nconst msgTa = validNum(data.ambient_temperature) ? { topic: 'Ambient Temp (C)', payload: Number(data.ambient_temperature.toFixed(1)) } : null;\nconst msgPr = validNum(data.pressure) ? { topic: 'Pressure (hPa)', payload: Number(data.pressure.toFixed(1)) } : null;\n\nconst nowStr = new Date().toLocaleTimeString('en-GB', { hour12: false });\nconst msgUpdated = { payload: nowStr };\n\nreturn [msgV, msgI, msgP, msgE, msgT, msgL, msgTa, msgPr, msgUpdated];",
-        "outputs": 9,
+        "name": "Parse UDP Telemetry & ACK",
+        "func": "let data = msg.payload;\nif (typeof data === 'string') {\n    try {\n        data = JSON.parse(data);\n    } catch (e) {\n        node.warn('Invalid JSON UDP packet');\n        return null;\n    }\n}\nif (!data || typeof data !== 'object') {\n    return null;\n}\n\nconst nowStr = new Date().toLocaleTimeString('en-GB', { hour12: false });\n\n// Handle control command ACK packets from ESP32\nif (data.type === 'ack') {\n    const status = data.ok ? 'OK' : 'ERR';\n    const detail = data.detail ? ` (${data.detail})` : '';\n    const msgAck = {\n        payload: `${status}: ${data.cmd}${detail} @ ${nowStr}`,\n        color: data.ok ? '#2ECC71' : '#E74C3C'\n    };\n    return [null, null, null, null, null, null, null, null, null, null, msgAck];\n}\n\nconst validNum = (v) => (typeof v === 'number' && Number.isFinite(v));\n\nconst msgV  = validNum(data.voltage) ? { topic: 'Voltage (V)', payload: Number(data.voltage.toFixed(2)) } : null;\nconst msgI  = validNum(data.current) ? { topic: 'Current (A)', payload: Number(data.current.toFixed(3)) } : null;\nconst msgP  = validNum(data.power)   ? { topic: 'Power (W)', payload: Number(data.power.toFixed(2)) } : null;\nconst msgE  = validNum(data.energy)  ? { topic: 'Energy (Wh)', payload: Number(data.energy.toFixed(4)) } : null;\nconst msgT  = validNum(data.temperature) ? { topic: 'Panel Temp (C)', payload: Number(data.temperature.toFixed(1)) } : null;\nconst msgL  = validNum(data.light_intensity) ? { topic: 'Light (lux)', payload: Number(data.light_intensity.toFixed(0)) } : null;\nconst msgTa = validNum(data.ambient_temperature) ? { topic: 'Ambient Temp (C)', payload: Number(data.ambient_temperature.toFixed(1)) } : null;\nconst msgPr = validNum(data.pressure) ? { topic: 'Pressure (hPa)', payload: Number(data.pressure.toFixed(1)) } : null;\n\nconst msgUpdated = { payload: nowStr };\nconst clients = (typeof data.ap_clients === 'number') ? data.ap_clients : 1;\nconst blState = (data.lcd_backlight === false) ? 'OFF' : 'ON';\nconst sdState = (data.sd_logging === false) ? 'PAUSED' : 'ON';\nconst ivSec   = (typeof data.telemetry_interval_ms === 'number') ? (data.telemetry_interval_ms / 1000) : 2;\nconst msgStatus = {\n    payload: `ONLINE (UDP) | Clients:${clients} | LCD:${blState} | SD:${sdState} | ${ivSec}s`,\n    color: '#2ECC71'\n};\n\nreturn [msgV, msgI, msgP, msgE, msgT, msgL, msgTa, msgPr, msgUpdated, msgStatus, null];",
+        "outputs": 11,
         "timeout": 0,
         "noerr": 0,
         "initialize": "",
         "finalize": "",
         "libs": [],
-        "x": 380,
-        "y": 180,
+        "x": 420,
+        "y": 200,
         "wires": [
             [
                 "ui_gauge_voltage",
@@ -221,22 +186,54 @@
             ],
             [
                 "ui_text_last_update"
+            ],
+            [
+                "ui_text_esp32_status",
+                "trig_udp_timeout"
+            ],
+            [
+                "ui_text_cmd_ack"
             ]
         ]
     },
     {
-        "id": "fn_format_status",
+        "id": "trig_udp_timeout",
+        "type": "trigger",
+        "z": "tab_solar_flow",
+        "name": "UDP Timeout (15s)",
+        "op1": "",
+        "op2": "OFFLINE (No UDP > 15s)",
+        "op1type": "nul",
+        "op2type": "str",
+        "duration": "15",
+        "extend": true,
+        "overrideDelay": false,
+        "units": "s",
+        "reset": "",
+        "bytopic": "all",
+        "topic": "topic",
+        "outputs": 1,
+        "x": 670,
+        "y": 420,
+        "wires": [
+            [
+                "fn_format_offline"
+            ]
+        ]
+    },
+    {
+        "id": "fn_format_offline",
         "type": "function",
         "z": "tab_solar_flow",
-        "name": "Format LWT Status",
-        "func": "const raw = String(msg.payload || '').trim().toLowerCase();\nconst online = (raw === 'online');\nmsg.payload = online ? 'ONLINE' : 'OFFLINE';\nmsg.color = online ? '#2ECC71' : '#E74C3C';\nreturn msg;",
+        "name": "Format Offline",
+        "func": "msg.color = '#E74C3C';\nreturn msg;",
         "outputs": 1,
         "timeout": 0,
         "noerr": 0,
         "initialize": "",
         "finalize": "",
         "libs": [],
-        "x": 400,
+        "x": 860,
         "y": 420,
         "wires": [
             [
@@ -250,16 +247,16 @@
         "z": "tab_solar_flow",
         "group": "ui_grp_status",
         "order": 1,
-        "width": "6",
+        "width": "8",
         "height": "1",
         "name": "ESP32 Status",
-        "label": "ESP32 Connectivity",
+        "label": "ESP32 SoftAP Link",
         "format": "<font color=\"{{msg.color}}\"><b>{{msg.payload}}</b></font>",
         "layout": "row-spread",
         "className": "",
         "style": false,
-        "x": 660,
-        "y": 400,
+        "x": 1060,
+        "y": 380,
         "wires": []
     },
     {
@@ -268,7 +265,7 @@
         "z": "tab_solar_flow",
         "group": "ui_grp_status",
         "order": 2,
-        "width": "6",
+        "width": "4",
         "height": "1",
         "name": "Last Update",
         "label": "Last Telemetry",
@@ -276,8 +273,303 @@
         "layout": "row-spread",
         "className": "",
         "style": false,
-        "x": 650,
+        "x": 700,
         "y": 360,
+        "wires": []
+    },
+    {
+        "id": "ui_switch_lcd",
+        "type": "ui_switch",
+        "z": "tab_solar_flow",
+        "name": "LCD Backlight Switch",
+        "label": "LCD Backlight",
+        "tooltip": "Turn ESP32 LCD 1602 backlight ON/OFF",
+        "group": "ui_grp_control",
+        "order": 1,
+        "width": "3",
+        "height": "1",
+        "passthru": false,
+        "decouple": "false",
+        "topic": "lcd_backlight",
+        "topicType": "str",
+        "style": "",
+        "onvalue": "true",
+        "onvalueType": "bool",
+        "onicon": "",
+        "oncolor": "",
+        "offvalue": "false",
+        "offvalueType": "bool",
+        "officon": "",
+        "offcolor": "",
+        "animate": false,
+        "className": "",
+        "x": 200,
+        "y": 480,
+        "wires": [
+            [
+                "fn_build_cmd_lcd"
+            ]
+        ]
+    },
+    {
+        "id": "fn_build_cmd_lcd",
+        "type": "function",
+        "z": "tab_solar_flow",
+        "name": "Build LCD Command",
+        "func": "msg.payload = JSON.stringify({ cmd: 'lcd_backlight', value: Boolean(msg.payload) });\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 490,
+        "y": 480,
+        "wires": [
+            [
+                "udp_out_control"
+            ]
+        ]
+    },
+    {
+        "id": "ui_switch_sd",
+        "type": "ui_switch",
+        "z": "tab_solar_flow",
+        "name": "SD Logging Switch",
+        "label": "MicroSD Logging",
+        "tooltip": "Pause or resume CSV logging to HW-203 MicroSD",
+        "group": "ui_grp_control",
+        "order": 2,
+        "width": "3",
+        "height": "1",
+        "passthru": false,
+        "decouple": "false",
+        "topic": "sd_logging",
+        "topicType": "str",
+        "style": "",
+        "onvalue": "true",
+        "onvalueType": "bool",
+        "onicon": "",
+        "oncolor": "",
+        "offvalue": "false",
+        "offvalueType": "bool",
+        "officon": "",
+        "offcolor": "",
+        "animate": false,
+        "className": "",
+        "x": 200,
+        "y": 520,
+        "wires": [
+            [
+                "fn_build_cmd_sd"
+            ]
+        ]
+    },
+    {
+        "id": "fn_build_cmd_sd",
+        "type": "function",
+        "z": "tab_solar_flow",
+        "name": "Build SD Command",
+        "func": "msg.payload = JSON.stringify({ cmd: 'sd_logging', value: Boolean(msg.payload) });\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 490,
+        "y": 520,
+        "wires": [
+            [
+                "udp_out_control"
+            ]
+        ]
+    },
+    {
+        "id": "ui_dropdown_interval",
+        "type": "ui_dropdown",
+        "z": "tab_solar_flow",
+        "name": "UDP Interval",
+        "label": "Send Interval",
+        "tooltip": "Change ESP32 UDP telemetry interval",
+        "place": "Select interval",
+        "group": "ui_grp_control",
+        "order": 3,
+        "width": "3",
+        "height": "1",
+        "passthru": false,
+        "multiple": false,
+        "options": [
+            {
+                "label": "1 s (1000 ms)",
+                "value": 1000,
+                "type": "num"
+            },
+            {
+                "label": "2 s (2000 ms)",
+                "value": 2000,
+                "type": "num"
+            },
+            {
+                "label": "5 s (5000 ms)",
+                "value": 5000,
+                "type": "num"
+            },
+            {
+                "label": "10 s (10000 ms)",
+                "value": 10000,
+                "type": "num"
+            },
+            {
+                "label": "30 s (30000 ms)",
+                "value": 30000,
+                "type": "num"
+            }
+        ],
+        "payload": "",
+        "topic": "set_interval",
+        "topicType": "str",
+        "className": "",
+        "x": 190,
+        "y": 560,
+        "wires": [
+            [
+                "fn_build_cmd_interval"
+            ]
+        ]
+    },
+    {
+        "id": "fn_build_cmd_interval",
+        "type": "function",
+        "z": "tab_solar_flow",
+        "name": "Build Interval Command",
+        "func": "msg.payload = JSON.stringify({ cmd: 'set_interval', value: Number(msg.payload) });\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 500,
+        "y": 560,
+        "wires": [
+            [
+                "udp_out_control"
+            ]
+        ]
+    },
+    {
+        "id": "ui_button_reset_energy",
+        "type": "ui_button",
+        "z": "tab_solar_flow",
+        "name": "Reset Energy",
+        "group": "ui_grp_control",
+        "order": 4,
+        "width": "3",
+        "height": "1",
+        "passthru": false,
+        "label": "Reset Energy (0 Wh)",
+        "tooltip": "Reset accumulated Wh counter on ESP32",
+        "color": "",
+        "bgcolor": "#c0392b",
+        "className": "",
+        "icon": "refresh",
+        "payload": "true",
+        "payloadType": "bool",
+        "topic": "reset_energy",
+        "topicType": "str",
+        "x": 190,
+        "y": 600,
+        "wires": [
+            [
+                "fn_build_cmd_reset"
+            ]
+        ]
+    },
+    {
+        "id": "fn_build_cmd_reset",
+        "type": "function",
+        "z": "tab_solar_flow",
+        "name": "Build Reset Command",
+        "func": "msg.payload = JSON.stringify({ cmd: 'reset_energy' });\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 490,
+        "y": 600,
+        "wires": [
+            [
+                "udp_out_control"
+            ]
+        ]
+    },
+    {
+        "id": "ui_button_sync_time",
+        "type": "ui_button",
+        "z": "tab_solar_flow",
+        "name": "Sync Laptop Time",
+        "group": "ui_grp_control",
+        "order": 5,
+        "width": "4",
+        "height": "1",
+        "passthru": false,
+        "label": "Sync Laptop Clock -> ESP32",
+        "tooltip": "Send current laptop Unix epoch to ESP32 RTC for CSV timestamps",
+        "color": "",
+        "bgcolor": "",
+        "className": "",
+        "icon": "schedule",
+        "payload": "",
+        "payloadType": "date",
+        "topic": "sync_time",
+        "topicType": "str",
+        "x": 200,
+        "y": 640,
+        "wires": [
+            [
+                "fn_build_cmd_time"
+            ]
+        ]
+    },
+    {
+        "id": "fn_build_cmd_time",
+        "type": "function",
+        "z": "tab_solar_flow",
+        "name": "Build Sync Time Command",
+        "func": "const epochSec = Math.floor(Date.now() / 1000);\nmsg.payload = JSON.stringify({ cmd: 'sync_time', epoch: epochSec });\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 500,
+        "y": 640,
+        "wires": [
+            [
+                "udp_out_control"
+            ]
+        ]
+    },
+    {
+        "id": "ui_text_cmd_ack",
+        "type": "ui_text",
+        "z": "tab_solar_flow",
+        "group": "ui_grp_control",
+        "order": 6,
+        "width": "8",
+        "height": "1",
+        "name": "Last Command ACK",
+        "label": "ESP32 Command ACK",
+        "format": "<font color=\"{{msg.color}}\"><b>{{msg.payload}}</b></font>",
+        "layout": "row-spread",
+        "className": "",
+        "style": false,
+        "x": 720,
+        "y": 460,
         "wires": []
     },
     {
@@ -304,7 +596,7 @@
         "seg2": "17",
         "diff": false,
         "className": "",
-        "x": 660,
+        "x": 700,
         "y": 60,
         "wires": []
     },
@@ -332,7 +624,7 @@
         "seg2": "0.7",
         "diff": false,
         "className": "",
-        "x": 660,
+        "x": 700,
         "y": 100,
         "wires": []
     },
@@ -360,7 +652,7 @@
         "seg2": "10",
         "diff": false,
         "className": "",
-        "x": 660,
+        "x": 700,
         "y": 140,
         "wires": []
     },
@@ -378,7 +670,7 @@
         "layout": "col-center",
         "className": "",
         "style": false,
-        "x": 680,
+        "x": 720,
         "y": 180,
         "wires": []
     },
@@ -406,7 +698,7 @@
         "seg2": "65",
         "diff": false,
         "className": "",
-        "x": 690,
+        "x": 730,
         "y": 220,
         "wires": []
     },
@@ -434,7 +726,7 @@
         "seg2": "38",
         "diff": false,
         "className": "",
-        "x": 700,
+        "x": 740,
         "y": 280,
         "wires": []
     },
@@ -462,7 +754,7 @@
         "seg2": "1020",
         "diff": false,
         "className": "",
-        "x": 700,
+        "x": 740,
         "y": 320,
         "wires": []
     },
@@ -490,7 +782,7 @@
         "seg2": "40000",
         "diff": false,
         "className": "",
-        "x": 650,
+        "x": 690,
         "y": 250,
         "wires": []
     },
@@ -526,7 +818,7 @@
         "outputs": 1,
         "useDifferentColor": false,
         "className": "",
-        "x": 960,
+        "x": 1000,
         "y": 100,
         "wires": [
             []
@@ -562,7 +854,7 @@
         "outputs": 1,
         "useDifferentColor": false,
         "className": "",
-        "x": 920,
+        "x": 960,
         "y": 160,
         "wires": [
             []
@@ -599,7 +891,7 @@
         "outputs": 1,
         "useDifferentColor": false,
         "className": "",
-        "x": 930,
+        "x": 970,
         "y": 220,
         "wires": [
             []
@@ -635,7 +927,7 @@
         "outputs": 1,
         "useDifferentColor": false,
         "className": "",
-        "x": 940,
+        "x": 980,
         "y": 270,
         "wires": [
             []
@@ -671,7 +963,7 @@
         "outputs": 1,
         "useDifferentColor": false,
         "className": "",
-        "x": 950,
+        "x": 990,
         "y": 320,
         "wires": [
             []

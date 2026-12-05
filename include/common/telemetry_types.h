@@ -39,35 +39,61 @@ namespace Telemetry {
     };
 
     /**
-     * @brief Processed telemetry produced by Monitoring Task for Storage and MQTT.
+     * @brief Processed telemetry produced by Monitoring Task for Storage and UDP.
      */
     struct ProcessedTelemetry {
-        int64_t monotonic_us   = 0;     // Monotonic timestamp (us)
-        time_t  epoch_sec      = 0;     // Wall-clock Unix epoch (0 if NTP not synced)
-        bool    time_synced    = false; // True when system time is synced via NTP
-        float   voltage_v      = 0.0f;  // Solar panel voltage (V)
-        float   current_a      = 0.0f;  // Solar panel current (A)
-        float   power_w        = 0.0f;  // Instantaneous electrical power P = V * I (W)
-        double  energy_wh      = 0.0;   // Accumulated energy E = sum(P * dt_hours) (Wh)
-        float   temperature_c  = 0.0f;  // Panel surface temperature from DS18B20 (C)
-        float   ambient_temp_c = 0.0f;  // Ambient temperature from GY-BMP280 (C)
-        float   pressure_hpa   = 0.0f;  // Barometric pressure from GY-BMP280 (hPa)
-        float   light_lux      = 0.0f;  // Ambient light intensity (lux)
-        bool    power_valid    = false;
-        bool    temp_valid     = false;
-        bool    ambient_valid  = false;
-        bool    pressure_valid = false;
-        bool    light_valid    = false;
+        int64_t  monotonic_us          = 0;     // Monotonic timestamp (us)
+        time_t   epoch_sec             = 0;     // Wall-clock Unix epoch (0 if not synced)
+        bool     time_synced           = false; // True when RTC time is synced
+        float    voltage_v             = 0.0f;  // Solar panel voltage (V)
+        float    current_a             = 0.0f;  // Solar panel current (A)
+        float    power_w               = 0.0f;  // Instantaneous electrical power P = V * I (W)
+        double   energy_wh             = 0.0;   // Accumulated energy E = sum(P * dt_hours) (Wh)
+        float    temperature_c         = 0.0f;  // Panel surface temperature from DS18B20 (C)
+        float    ambient_temp_c        = 0.0f;  // Ambient temperature from GY-BMP280 (C)
+        float    pressure_hpa          = 0.0f;  // Barometric pressure from GY-BMP280 (hPa)
+        float    light_lux             = 0.0f;  // Ambient light intensity (lux)
+        bool     power_valid           = false;
+        bool     temp_valid            = false;
+        bool     ambient_valid         = false;
+        bool     pressure_valid        = false;
+        bool     light_valid           = false;
+        bool     lcd_backlight         = true;
+        bool     sd_logging            = true;
+        uint32_t telemetry_interval_ms = 2000;
+        uint8_t  ap_clients            = 0;
     };
 
     /**
-     * @brief Lock-free shared status flags updated by tasks and shown on LCD/Serial.
+     * @brief Remote control commands sent from Node-RED over UDP to ESP32.
+     */
+    enum class ControlCommandType : uint8_t {
+        SET_LCD_BACKLIGHT = 0,
+        RESET_ENERGY,
+        SET_SD_LOGGING,
+        SET_TELEMETRY_INTERVAL,
+        SYNC_TIME
+    };
+
+    struct ControlCommand {
+        ControlCommandType type       = ControlCommandType::SET_LCD_BACKLIGHT;
+        bool               bool_val   = false;
+        uint32_t           uint32_val = 0;
+        int64_t            int64_val  = 0;
+    };
+
+    /**
+     * @brief Lock-free shared status & control flags updated by tasks and shown on LCD/Serial.
      */
     struct SystemHealthStatus {
-        std::atomic<bool> wifi_connected{false};
-        std::atomic<bool> mqtt_connected{false};
-        std::atomic<bool> sd_available{false};
-        std::atomic<bool> ntp_synced{false};
+        std::atomic<bool>     ap_active{false};
+        std::atomic<uint8_t>  ap_clients{0};
+        std::atomic<bool>     udp_ready{false};
+        std::atomic<bool>     sd_available{false};
+        std::atomic<bool>     sd_logging_enabled{true};
+        std::atomic<bool>     lcd_backlight{true};
+        std::atomic<uint32_t> telemetry_interval_ms{2000};
+        std::atomic<bool>     time_synced{false};
     };
 
 } // namespace Telemetry

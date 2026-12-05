@@ -48,7 +48,7 @@ namespace SensorConfig {
 
     // SPI Clock Speeds (conservative for jumper wiring; increase after bench verification)
     constexpr uint32_t BMP280_SPI_FREQ_HZ = 1000000; // 1 MHz (BMP280 supports SPI Mode 0/3)
-    constexpr uint32_t SD_SPI_FREQ_HZ     = 4000000; // 4 MHz (MicroSD uses SPI Mode 0)
+    constexpr uint32_t SD_SPI_FREQ_HZ     = 1000000; // 1 MHz conservative for jumper wiring on HW-203
 
     // -------------------------------------------------------------------------
     // INA219 Electrical & Calibration Limits

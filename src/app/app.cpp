@@ -1,6 +1,7 @@
 #include "app/app.h"
 
 #include <Arduino.h>
+#include <IPAddress.h>
 #include <SPI.h>
 #include <Wire.h>
 #include <freertos/FreeRTOS.h>
@@ -9,17 +10,10 @@
 #include <freertos/task.h>
 
 #include "common/telemetry_types.h"
-#include "communication/mqtt_client.h"
-#include "communication/wifi_manager.h"
+#include "communication/softap_manager.h"
+#include "communication/udp_telemetry_client.h"
 #include "config/sensor_config.h"
 #include "config/system_config.h"
-
-#if __has_include("config/secrets.h")
-#include "config/secrets.h"
-#else
-#warning "include/config/secrets.h not found; using placeholder secrets.h.example"
-#include "config/secrets.h.example"
-#endif
 
 #include "drivers/bh1750_driver.h"
 #include "drivers/bmp280_driver.h"
@@ -51,6 +45,7 @@ namespace {
     QueueHandle_t g_onewire_sample_queue = nullptr;
     QueueHandle_t g_storage_queue        = nullptr;
     QueueHandle_t g_comm_queue           = nullptr;
+    QueueHandle_t g_control_queue        = nullptr;
 
     Ina219Driver*  g_ina219  = nullptr;
     Bh1750Driver*  g_bh1750  = nullptr;
@@ -65,8 +60,8 @@ namespace {
     TemperatureMonitoringService* g_temp_service  = nullptr;
     EnvironmentMonitoringService* g_env_service   = nullptr;
 
-    WifiManager* g_wifi_manager = nullptr;
-    MqttClient*  g_mqtt_client  = nullptr;
+    SoftApManager*      g_softap_manager = nullptr;
+    UdpTelemetryClient* g_udp_client     = nullptr;
 
     Telemetry::SystemHealthStatus g_health_status{};
     TaskHandleGroup               g_task_handles{};
@@ -81,10 +76,12 @@ namespace {
 
 bool App::init() {
     Serial.begin(SystemConfig::SERIAL_BAUD_RATE);
-    delay(500);
+    delay(1500);
 
     Serial.println();
-    Serial.println("=== Smart Solar Panel Monitoring System ===");
+    Serial.println("=== Smart Solar Panel Monitoring System (SoftAP + UDP) ===");
+
+    g_health_status.telemetry_interval_ms.store(SystemConfig::UDP_PUBLISH_INTERVAL_MS);
 
     // Deassert all SPI CS pins prior to SPI bus initialization
     pinMode(SensorConfig::SD_CS_PIN, OUTPUT);
@@ -117,9 +114,11 @@ bool App::init() {
                                           sizeof(Telemetry::ProcessedTelemetry));
     g_comm_queue           = xQueueCreate(SystemConfig::COMM_QUEUE_LENGTH,
                                           sizeof(Telemetry::ProcessedTelemetry));
+    g_control_queue        = xQueueCreate(SystemConfig::CONTROL_QUEUE_LENGTH,
+                                          sizeof(Telemetry::ControlCommand));
     if (g_i2c_sample_queue == nullptr || g_spi_sample_queue == nullptr ||
         g_onewire_sample_queue == nullptr || g_storage_queue == nullptr ||
-        g_comm_queue == nullptr) {
+        g_comm_queue == nullptr || g_control_queue == nullptr) {
         Serial.println("[App] FATAL: Failed to create FreeRTOS queues");
         return false;
     }
@@ -142,8 +141,8 @@ bool App::init() {
     g_temp_service  = new TemperatureMonitoringService();
     g_env_service   = new EnvironmentMonitoringService();
 
-    g_wifi_manager = new WifiManager();
-    g_mqtt_client  = new MqttClient();
+    g_softap_manager = new SoftApManager();
+    g_udp_client     = new UdpTelemetryClient();
 
     // Non-fatal peripheral init: system keeps operating if any single device fails
     Serial.printf("[App] INA219 init   : %s\n", g_ina219->begin() ? "OK" : "FAILED");
@@ -156,17 +155,34 @@ bool App::init() {
     g_health_status.sd_available.store(sd_ok);
     Serial.printf("[App] MicroSD init  : %s\n", sd_ok ? "OK" : "FAILED");
 
-    g_wifi_manager->begin(Secrets::WIFI_SSID, Secrets::WIFI_PASSWORD);
-    g_mqtt_client->begin(Secrets::MQTT_BROKER_HOST,
-                         Secrets::MQTT_BROKER_PORT,
-                         Secrets::MQTT_CLIENT_ID,
-                         Secrets::MQTT_USERNAME,
-                         Secrets::MQTT_PASSWORD,
-                         Secrets::MQTT_USE_TLS,
-                         Secrets::MQTT_ROOT_CA);
+    const IPAddress ap_ip(SystemConfig::SOFTAP_IP[0],
+                          SystemConfig::SOFTAP_IP[1],
+                          SystemConfig::SOFTAP_IP[2],
+                          SystemConfig::SOFTAP_IP[3]);
+    const IPAddress ap_subnet(SystemConfig::SOFTAP_SUBNET[0],
+                              SystemConfig::SOFTAP_SUBNET[1],
+                              SystemConfig::SOFTAP_SUBNET[2],
+                              SystemConfig::SOFTAP_SUBNET[3]);
+    const IPAddress udp_target(SystemConfig::UDP_BROADCAST_IP[0],
+                               SystemConfig::UDP_BROADCAST_IP[1],
+                               SystemConfig::UDP_BROADCAST_IP[2],
+                               SystemConfig::UDP_BROADCAST_IP[3]);
+
+    const bool ap_ok = g_softap_manager->begin(SystemConfig::SOFTAP_SSID,
+                                               SystemConfig::SOFTAP_PASSWORD,
+                                               ap_ip,
+                                               ap_subnet,
+                                               SystemConfig::SOFTAP_CHANNEL,
+                                               SystemConfig::SOFTAP_MAX_CLIENTS);
+    g_health_status.ap_active.store(ap_ok);
+
+    const bool udp_ok = ap_ok && g_udp_client->begin(udp_target,
+                                                     SystemConfig::UDP_TELEMETRY_PORT,
+                                                     SystemConfig::UDP_CONTROL_PORT);
+    g_health_status.udp_ready.store(udp_ok);
 
     if (g_lcd->isReady()) {
-        g_lcd->writeLines("Solar Monitor", "Starting RTOS...");
+        g_lcd->writeLines("Solar Monitor", "SoftAP + UDP");
     }
 
     g_i2c_sensor_ctx.ina219           = g_ina219;
@@ -184,6 +200,7 @@ bool App::init() {
     g_monitoring_ctx.onewire_sample_queue = g_onewire_sample_queue;
     g_monitoring_ctx.storage_queue        = g_storage_queue;
     g_monitoring_ctx.comm_queue           = g_comm_queue;
+    g_monitoring_ctx.control_queue        = g_control_queue;
     g_monitoring_ctx.power_service        = g_power_service;
     g_monitoring_ctx.light_service        = g_light_service;
     g_monitoring_ctx.temp_service         = g_temp_service;
@@ -196,10 +213,11 @@ bool App::init() {
     g_storage_ctx.storage       = g_data_logger;
     g_storage_ctx.health        = &g_health_status;
 
-    g_comm_ctx.comm_queue   = g_comm_queue;
-    g_comm_ctx.wifi_manager = g_wifi_manager;
-    g_comm_ctx.mqtt_client  = g_mqtt_client;
-    g_comm_ctx.health       = &g_health_status;
+    g_comm_ctx.comm_queue     = g_comm_queue;
+    g_comm_ctx.control_queue  = g_control_queue;
+    g_comm_ctx.softap_manager = g_softap_manager;
+    g_comm_ctx.udp_client     = g_udp_client;
+    g_comm_ctx.health         = &g_health_status;
 
     BaseType_t res = pdPASS;
 

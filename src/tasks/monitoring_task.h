@@ -26,6 +26,7 @@ struct MonitoringTaskContext {
     QueueHandle_t                  onewire_sample_queue = nullptr;
     QueueHandle_t                  storage_queue        = nullptr;
     QueueHandle_t                  comm_queue           = nullptr;
+    QueueHandle_t                  control_queue        = nullptr;
     PowerMonitoringService*        power_service        = nullptr;
     LightMonitoringService*        light_service        = nullptr;
     TemperatureMonitoringService*  temp_service         = nullptr;

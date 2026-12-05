@@ -4,14 +4,15 @@
 #include <freertos/queue.h>
 
 #include "common/telemetry_types.h"
-#include "communication/mqtt_client.h"
-#include "communication/wifi_manager.h"
+#include "communication/softap_manager.h"
+#include "communication/udp_telemetry_client.h"
 
 struct CommunicationTaskContext {
-    QueueHandle_t                  comm_queue   = nullptr;
-    WifiManager*                   wifi_manager = nullptr;
-    MqttClient*                    mqtt_client  = nullptr;
-    Telemetry::SystemHealthStatus* health       = nullptr;
+    QueueHandle_t                  comm_queue     = nullptr;
+    QueueHandle_t                  control_queue  = nullptr;
+    SoftApManager*                 softap_manager = nullptr;
+    UdpTelemetryClient*            udp_client     = nullptr;
+    Telemetry::SystemHealthStatus* health         = nullptr;
 };
 
 void communicationTaskFunction(void* pvParameters);
